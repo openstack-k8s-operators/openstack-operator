@@ -13,10 +13,10 @@ require (
 	github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261123162755-269d8aa42eaf
 	github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261123110919-3ddb8e4d4736
 	github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261123111419-72248bdd464d
-	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261121142711-b2f4c9065eb8
+	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261127104837-231af4a2a64a
 	github.com/openstack-k8s-operators/ironic-operator/api v0.6.1-0.20261123173446-32ab865dd6e9
 	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261123110919-aa7663a5e214
-	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261123070539-cb6d1296bc91
+	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261127133425-40f6cd116a00
 	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261123070539-cb6d1296bc91
 	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261123100603-c7563c46bb69
 	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261123091648-5a0f46e89326
@@ -26,7 +26,7 @@ require (
 	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261122214447-bf6704e3129f
 	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261122230641-cf96724cbf26
 	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261123175601-ecdd797e0ac6
-	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261127061507-333163a4d6b4
+	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261130101748-17b75610e544
 	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261123162240-7c1361b7f38e
 	github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring v0.77.1-rhobs1 // indirect
 	github.com/rhobs/observability-operator v1.0.0 // indirect

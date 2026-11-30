@@ -20,9 +20,7 @@ import (
 	"github.com/onsi/gomega"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/tls"
 	telemetryv1 "github.com/openstack-k8s-operators/telemetry-operator/api/v1beta1"
-	// TODO(jwysogla): Uncomment once Aetos is merged in telemetry-operator
-	//
-	//	"k8s.io/utils/ptr"
+	"k8s.io/utils/ptr"
 )
 
 func TestMCPConfigYAMLTLSIsIndependentFromCABundle(t *testing.T) {
@@ -63,21 +61,14 @@ func TestMCPConfigYAMLPrometheus(t *testing.T) {
 		g.Expect(config).NotTo(gomega.ContainSubstring("prometheus:\n    host: metric-storage-prometheus.openstack.svc\n    port: 9090\n    ca_cert:"))
 	})
 
-	// TODO(jwysogla): Reenable the testcase once Aetos is merged in telemetry-operator
-	//
-	//	t.Run("MetricStorage with TLS enabled adds ca_cert under prometheus", func(t *testing.T) {
-	//		g := gomega.NewWithT(t)
-	//		metricStorage := &telemetryv1.MetricStorage{
-	//			Spec: telemetryv1.MetricStorageSpec{
-	//				PrometheusTLS: tls.SimpleService{
-	//					GenericService: tls.GenericService{
-	//						SecretName: ptr.To("prometheus-tls-secret"),
-	//					},
-	//				},
-	//			},
-	//		}
-	//		config := MCPConfigYAML("openstackclient", "openstack", "", false, metricStorage)
-	//
-	//		g.Expect(config).To(gomega.ContainSubstring("  prometheus:\n    host: metric-storage-prometheus.openstack.svc\n    port: 9090\n    ca_cert: " + tls.DownstreamTLSCABundlePath))
-	//	})
+	t.Run("MetricStorage with TLS enabled adds ca_cert under prometheus", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+
+		metricStorage := &telemetryv1.MetricStorage{}
+		metricStorage.Spec.PrometheusTLS.SecretName = ptr.To("prometheus-tls-secret")
+
+		config := MCPConfigYAML("openstackclient", "openstack", "", false, metricStorage)
+
+		g.Expect(config).To(gomega.ContainSubstring("  prometheus:\n    host: metric-storage-prometheus.openstack.svc\n    port: 9090\n    ca_cert: " + tls.DownstreamTLSCABundlePath))
+	})
 }

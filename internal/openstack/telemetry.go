@@ -682,11 +682,8 @@ func ReconcileTelemetry(ctx context.Context, instance *corev1beta1.OpenStackCont
 		instance.Spec.Telemetry.Template.Autoscaling.Aodh.DeepCopyInto(&telemetry.Spec.Autoscaling.Aodh.AodhCore)
 		instance.Spec.Telemetry.Template.Ceilometer.CeilometerSpecCore.DeepCopyInto(&telemetry.Spec.Ceilometer.CeilometerSpecCore)
 		instance.Spec.Telemetry.Template.Logging.DeepCopyInto(&telemetry.Spec.Logging)
-		// DeepCopyIntoSection is a temporary helper exposed by telemetry-operator to allow the introduction if MetricStorageCore
-		instance.Spec.Telemetry.Template.MetricStorage.DeepCopyIntoSection(&telemetry.Spec.MetricStorage)
-		// TODO: once MetricStorageSection inlines MetricStorageSpec, change to:
-		// instance.Spec.Telemetry.Template.MetricStorage.MetricStorageBase.DeepCopyInto(&telemetry.Spec.MetricStorage.MetricStorageBase)
-		// instance.Spec.Telemetry.Template.MetricStorage.Aetos.DeepCopyInto(&telemetry.Spec.MetricStorage.Aetos.AetosCore)
+		instance.Spec.Telemetry.Template.MetricStorage.MetricStorageSpecBase.DeepCopyInto(&telemetry.Spec.MetricStorage.MetricStorageSpecBase)
+		instance.Spec.Telemetry.Template.MetricStorage.Aetos.DeepCopyInto(&telemetry.Spec.MetricStorage.Aetos.AetosCore)
 		instance.Spec.Telemetry.Template.CloudKitty.CloudKittySpecBase.DeepCopyInto(&telemetry.Spec.CloudKitty.CloudKittySpecBase)
 		instance.Spec.Telemetry.Template.CloudKitty.CloudKittyAPI.DeepCopyInto(&telemetry.Spec.CloudKitty.CloudKittyAPI.CloudKittyAPITemplateCore)
 		instance.Spec.Telemetry.Template.CloudKitty.CloudKittyProc.DeepCopyInto(&telemetry.Spec.CloudKitty.CloudKittyProc.CloudKittyProcTemplateCore)
@@ -735,15 +732,12 @@ func ReconcileTelemetry(ctx context.Context, instance *corev1beta1.OpenStackCont
 		telemetry.Spec.Autoscaling.Aodh.EvaluatorImage = *version.Status.ContainerImages.AodhEvaluatorImage
 		telemetry.Spec.Autoscaling.Aodh.NotifierImage = *version.Status.ContainerImages.AodhNotifierImage
 		telemetry.Spec.Autoscaling.Aodh.ListenerImage = *version.Status.ContainerImages.AodhListenerImage
-		// TODO: propagate Aetos image once MetricStorageSection inlines MetricStorageSpec
-		// telemetry.Spec.MetricStorage.Aetos.Image = *version.Status.ContainerImages.AetosImage
 
 		telemetry.Spec.Ceilometer.KSMImage = *getImg(version.Status.ContainerImages.KsmImage, &missingImageDefault)
 		telemetry.Spec.Ceilometer.MysqldExporterImage = *getImg(version.Status.ContainerImages.CeilometerMysqldExporterImage, &missingImageDefault)
 		telemetry.Spec.CloudKitty.CloudKittyAPI.ContainerImage = *getImg(version.Status.ContainerImages.CloudKittyAPIImage, &missingImageDefault)
 		telemetry.Spec.CloudKitty.CloudKittyProc.ContainerImage = *getImg(version.Status.ContainerImages.CloudKittyProcImage, &missingImageDefault)
-		// TODO: propagate Aetos image once MetricStorageSection inlines MetricStorageSpec
-		// telemetry.Spec.MetricStorage.Aetos.Image = *getImg(version.Status.ContainerImages.AetosImage, &missingImageDefault)
+		telemetry.Spec.MetricStorage.Aetos.Image = *getImg(version.Status.ContainerImages.AetosImage, &missingImageDefault)
 
 		if telemetry.Spec.Ceilometer.Secret == "" {
 			telemetry.Spec.Ceilometer.Secret = instance.Spec.Secret
