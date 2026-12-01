@@ -22,8 +22,6 @@ import (
 	. "github.com/onsi/ginkgo/v2" //revive:disable:dot-imports
 	. "github.com/onsi/gomega"    //revive:disable:dot-imports
 	"k8s.io/apimachinery/pkg/types"
-
-	openstackclientv1 "github.com/openstack-k8s-operators/openstack-operator/api/client/v1beta1"
 )
 
 var _ = Describe("OpenStackClient Webhook", func() {
@@ -48,9 +46,7 @@ var _ = Describe("OpenStackClient Webhook", func() {
 
 		It("should have the defaults initialized by webhook", func() {
 			OpenStackClient := GetOpenStackClient(openstackclientName)
-			Expect(OpenStackClient.Spec.ContainerImage).Should(Equal(
-				openstackclientv1.OpenStackClientContainerImage,
-			))
+			Expect(OpenStackClient.Spec.ContainerImage).Should(Equal("quay.io/openstack-s2i-containers/openstack-openstackclient:19.0-beta-latest"))
 		})
 	})
 
