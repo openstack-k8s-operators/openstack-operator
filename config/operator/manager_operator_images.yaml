@@ -34,7 +34,7 @@ spec:
         - name: RELATED_IMAGE_MANILA_OPERATOR_MANAGER_IMAGE_URL
           value: quay.io/openstack-k8s-operators/manila-operator@sha256:027e0630995e0fdbc197635e82b78a4762c138d069a20abb74c7602eaa99dbb7
         - name: RELATED_IMAGE_MARIADB_OPERATOR_MANAGER_IMAGE_URL
-          value: quay.io/openstack-k8s-operators/mariadb-operator@sha256:246d35b7bc128caca366ec342c6e63e2ebe94626488eded2f4950ed78d41488b
+          value: quay.io/openstack-k8s-operators/mariadb-operator@sha256:ca759e3342ae20d9d45c1f8dba902af32503da090d5652e689deca2c552adf41
         - name: RELATED_IMAGE_NEUTRON_OPERATOR_MANAGER_IMAGE_URL
           value: quay.io/openstack-k8s-operators/neutron-operator@sha256:3eaba39760b578685e5f18692aea5790300bace92bf1115255798044a91b69ae
         - name: RELATED_IMAGE_NOVA_OPERATOR_MANAGER_IMAGE_URL
