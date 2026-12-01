@@ -23,3 +23,21 @@ spec:
   mcpServers:
     - name: openstack
       openstackClientRef: openstackclient
+  # The Goose image defaults to approval mode and Ask Before for shell calls.
+  # Keep other Developer tools but deny shell calls with:
+  # env:
+  #   - name: OPENSTACK_GOOSE_SHELL_PERMISSION
+  #     value: never_allow
+  # Or remove the entire Developer extension with:
+  #   - name: OPENSTACK_GOOSE_DEVELOPER_ENABLED
+  #     value: "false"
+  # Outbound connections are restricted automatically. To permit a specific
+  # external HTTPS destination (replace the documentation address):
+  # networkPolicy:
+  #   additionalEgress:
+  #     - to:
+  #         - ipBlock:
+  #             cidr: 192.0.2.10/32
+  #       ports:
+  #         - protocol: TCP
+  #           port: 443

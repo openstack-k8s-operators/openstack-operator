@@ -22,6 +22,9 @@ import (
 const (
 	// OpenStackAssistantReadyCondition Status=True condition which indicates if OpenStackAssistant is configured and operational
 	OpenStackAssistantReadyCondition condition.Type = "OpenStackAssistantReady"
+
+	// OpenStackAssistantNetworkPolicyReadyCondition reports egress reconciliation.
+	OpenStackAssistantNetworkPolicyReadyCondition condition.Type = "NetworkPolicyReady"
 )
 
 // Common Messages used by API objects.
