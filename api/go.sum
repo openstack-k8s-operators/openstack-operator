@@ -160,8 +160,8 @@ github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.202611230
 github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261123070539-cb6d1296bc91/go.mod h1:a7cwXeo63Ce+d/BoQnfK5Qnwxi6B18F7zZlRvSd4XXA=
 github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261123100603-c7563c46bb69 h1:ntG2/SEK6tSSLtDnUbaRThUZ6HuNdhlPxlcJMDdsJOI=
 github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261123100603-c7563c46bb69/go.mod h1:d3w6/Xy7D+y4A19L8WukaDOEwujL2yO+Al/uoFTQRyo=
-github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261123091648-5a0f46e89326 h1:ugKHN8tdxiwjcq4eqAg6wXAEubpoO+ienx0Hjojxjt0=
-github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261123091648-5a0f46e89326/go.mod h1:n2XUq2DUvKuSBoqxU7Rw6b4AZfC6olYvvouRWtG/iMs=
+github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261130184630-dddb2479f49c h1:10ccwIYZjKqb7fqX52TWe60u0iUOttJAqTy49iZEocg=
+github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261130184630-dddb2479f49c/go.mod h1:KCqNT9wzGToJzzcPh3LVAkHc9x7SpNS1iIrUuy1ABvc=
 github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261123083732-f7b9dbffdaa5 h1:Rwev2ZhAUPesFsxB9g3SnzzTELGmRrCAMl4rAUD2sCw=
 github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261123083732-f7b9dbffdaa5/go.mod h1:52OxLdVa/RcIItkNrgXh/Skhoa1OgsPmH+OyOmRdVtw=
 github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261123080440-8f38c214f140 h1:zpxCfQKDdronpms7Ymk4aXM8zCb5sVjmT295pQJYYfU=

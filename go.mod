@@ -28,7 +28,7 @@ require (
 	github.com/openstack-k8s-operators/lib-common/modules/test v0.6.1-0.20261123070539-cb6d1296bc91
 	github.com/openstack-k8s-operators/lib-common/modules/users v0.0.0-20261123070539-cb6d1296bc91
 	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261123100603-c7563c46bb69
-	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261123091648-5a0f46e89326
+	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261130184630-dddb2479f49c
 	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261123083732-f7b9dbffdaa5
 	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261123080440-8f38c214f140
 	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261123123723-fc0d4ea49e59
