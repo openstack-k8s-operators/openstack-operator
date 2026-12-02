@@ -63,6 +63,12 @@ import (
 	watcherv1 "github.com/openstack-k8s-operators/watcher-operator/api/v1beta1"
 )
 
+var (
+	watcherBaseImage = GetRelatedImageDefault("RELATED_IMAGE_WATCHER_BASE_IMAGE_URL_DEFAULT", "quay.io/openstack-s2i-containers/openstack-watcher-base:master-latest")
+	cyborgImage      = GetRelatedImageDefault("RELATED_IMAGE_CYBORG_IMAGE_URL_DEFAULT", cyborgv1.CyborgAPIContainerImage)
+	cyborgAgentImage = GetRelatedImageDefault("RELATED_IMAGE_CYBORG_AGENT_IMAGE_URL_DEFAULT", cyborgv1.CyborgAgentContainerImage)
+)
+
 var _ = Describe("OpenStackOperator controller", func() {
 	BeforeEach(func() {
 		// lib-common uses OPERATOR_TEMPLATES env var to locate the "templates"
@@ -2415,7 +2421,7 @@ var _ = Describe("OpenStackOperator controller", func() {
 			Expect(watcher.Spec.APIContainerImageURL).Should(Not(BeNil()))
 			Expect(watcher.Spec.ApplierContainerImageURL).Should(Not(BeNil()))
 			Expect(watcher.Spec.DecisionEngineContainerImageURL).Should(Not(BeNil()))
-			Expect(watcher.Spec.DecisionEngineContainerImageURL).Should(Equal("quay.io/openstack-s2i-containers/openstack-watcher-base:master-latest"))
+			Expect(watcher.Spec.DecisionEngineContainerImageURL).Should(Equal(watcherBaseImage))
 
 			Expect(watcher.Spec.APIServiceTemplate.TLS.Ca.CaBundleSecretName).Should(Equal("combined-ca-bundle"))
 
@@ -2522,9 +2528,9 @@ var _ = Describe("OpenStackOperator controller", func() {
 			}, timeout, interval).Should(Succeed())
 
 			OSCtlplane := GetOpenStackControlPlane(names.OpenStackControlplaneName)
-			Expect(OSCtlplane.Status.ContainerImages.WatcherAPIImage).Should(Equal(ptr.To("quay.io/openstack-s2i-containers/openstack-watcher-base:master-latest")))
-			Expect(OSCtlplane.Status.ContainerImages.WatcherApplierImage).Should(Equal(ptr.To("quay.io/openstack-s2i-containers/openstack-watcher-base:master-latest")))
-			Expect(OSCtlplane.Status.ContainerImages.WatcherDecisionEngineImage).Should(Equal(ptr.To("quay.io/openstack-s2i-containers/openstack-watcher-base:master-latest")))
+			Expect(OSCtlplane.Status.ContainerImages.WatcherAPIImage).Should(Equal(ptr.To(watcherBaseImage)))
+			Expect(OSCtlplane.Status.ContainerImages.WatcherApplierImage).Should(Equal(ptr.To(watcherBaseImage)))
+			Expect(OSCtlplane.Status.ContainerImages.WatcherDecisionEngineImage).Should(Equal(ptr.To(watcherBaseImage)))
 		})
 	})
 
@@ -2601,7 +2607,7 @@ var _ = Describe("OpenStackOperator controller", func() {
 			// default Watche container images are set
 			Expect(watcher.Spec.APIContainerImageURL).Should(Not(BeNil()))
 			Expect(watcher.Spec.ApplierContainerImageURL).Should(Not(BeNil()))
-			Expect(watcher.Spec.DecisionEngineContainerImageURL).Should(Equal("quay.io/openstack-s2i-containers/openstack-watcher-base:master-latest"))
+			Expect(watcher.Spec.DecisionEngineContainerImageURL).Should(Equal(watcherBaseImage))
 
 		})
 
@@ -2855,9 +2861,9 @@ var _ = Describe("OpenStackOperator controller", func() {
 				g.Expect(cyborg.Spec.DatabaseInstance).Should(Equal(ptr.To("openstack")))
 				g.Expect(cyborg.Spec.DatabaseAccount).Should(Equal(ptr.To("cyborg")))
 				// default Cyborg container images are set
-				g.Expect(cyborg.Spec.APIContainerImageURL).Should(Equal("quay.io/openstack-s2i-containers/openstack-cyborg:master-latest"))
-				g.Expect(cyborg.Spec.AgentContainerImageURL).Should(Equal("quay.io/openstack-s2i-containers/openstack-cyborg-agent:master-latest"))
-				g.Expect(cyborg.Spec.ConductorContainerImageURL).Should(Equal("quay.io/openstack-s2i-containers/openstack-cyborg:master-latest"))
+				g.Expect(cyborg.Spec.APIContainerImageURL).Should(Equal(cyborgImage))
+				g.Expect(cyborg.Spec.AgentContainerImageURL).Should(Equal(cyborgAgentImage))
+				g.Expect(cyborg.Spec.ConductorContainerImageURL).Should(Equal(cyborgImage))
 				g.Expect(cyborg.Spec.APIServiceTemplate.TLS.Ca.CaBundleSecretName).Should(Equal("combined-ca-bundle"))
 			}, timeout, interval).Should(Succeed())
 		})
@@ -2966,9 +2972,9 @@ var _ = Describe("OpenStackOperator controller", func() {
 
 			Eventually(func(g Gomega) {
 				OSCtlplane := GetOpenStackControlPlane(names.OpenStackControlplaneName)
-				g.Expect(OSCtlplane.Status.ContainerImages.CyborgAPIImage).Should(Equal(ptr.To("quay.io/openstack-s2i-containers/openstack-cyborg:master-latest")))
-				g.Expect(OSCtlplane.Status.ContainerImages.CyborgAgentImage).Should(Equal(ptr.To("quay.io/openstack-s2i-containers/openstack-cyborg-agent:master-latest")))
-				g.Expect(OSCtlplane.Status.ContainerImages.CyborgConductorImage).Should(Equal(ptr.To("quay.io/openstack-s2i-containers/openstack-cyborg:master-latest")))
+				g.Expect(OSCtlplane.Status.ContainerImages.CyborgAPIImage).Should(Equal(ptr.To(cyborgImage)))
+				g.Expect(OSCtlplane.Status.ContainerImages.CyborgAgentImage).Should(Equal(ptr.To(cyborgAgentImage)))
+				g.Expect(OSCtlplane.Status.ContainerImages.CyborgConductorImage).Should(Equal(ptr.To(cyborgImage)))
 			}, timeout, interval).Should(Succeed())
 		})
 	})
