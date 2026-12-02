@@ -49,7 +49,7 @@ var _ = Describe("OpenStackClient Webhook", func() {
 		It("should have the defaults initialized by webhook", func() {
 			OpenStackClient := GetOpenStackClient(openstackclientName)
 			Expect(OpenStackClient.Spec.ContainerImage).Should(Equal(
-				openstackclientv1.OpenStackClientContainerImage,
+				GetRelatedImageDefault("RELATED_IMAGE_OPENSTACK_CLIENT_IMAGE_URL_DEFAULT", openstackclientv1.OpenStackClientContainerImage),
 			))
 		})
 	})

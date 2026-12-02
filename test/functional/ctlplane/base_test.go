@@ -19,6 +19,7 @@ package functional_test
 import (
 	"context"
 	"encoding/base64"
+	"os"
 
 	"github.com/google/uuid"
 	. "github.com/onsi/gomega" //revive:disable:dot-imports
@@ -48,6 +49,17 @@ import (
 	telemetryv1 "github.com/openstack-k8s-operators/telemetry-operator/api/v1beta1"
 	watcherv1 "github.com/openstack-k8s-operators/watcher-operator/api/v1beta1"
 )
+
+// GetRelatedImageDefault returns the image the controllers default to: the
+// RELATED_IMAGE_* env var set by hack/export_related_images.sh (sourced by
+// `make test`), falling back to the given compiled-in default. Asserting on
+// this keeps the tests valid when a release branch retags those images.
+func GetRelatedImageDefault(envVar, fallback string) string {
+	if image := os.Getenv(envVar); image != "" {
+		return image
+	}
+	return fallback
+}
 
 type Names struct {
 	Namespace                            string
