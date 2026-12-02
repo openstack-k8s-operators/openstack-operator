@@ -20432,6 +20432,11 @@ spec:
                             default: ctlplane
                             pattern: ^[a-zA-Z0-9][a-zA-Z0-9\-_]*[a-zA-Z0-9]$
                             type: string
+                          disabledDashboards:
+                            items:
+                              type: string
+                            type: array
+                            x-kubernetes-list-type: atomic
                           enabled:
                             default: false
                             type: boolean

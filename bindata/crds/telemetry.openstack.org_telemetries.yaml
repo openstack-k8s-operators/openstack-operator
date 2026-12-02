@@ -3553,6 +3553,18 @@ spec:
                       used to scrape dataplane node_exporter endpoints
                     pattern: ^[a-zA-Z0-9][a-zA-Z0-9\-_]*[a-zA-Z0-9]$
                     type: string
+                  disabledDashboards:
+                    description: |-
+                      DisabledDashboards is a list of dashboard names that should not be
+                      created even when DashboardsEnabled is true. Valid names match the
+                      dashboards managed by the operator (for example "openstack-cloud",
+                      "openstack-node", "openstack-vm"). Names that match no managed
+                      dashboard disable nothing and are reported in the
+                      DashboardDefinitionReady condition message.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
                   enabled:
                     default: false
                     description: Enabled - Whether a MetricStorage should be deployed
