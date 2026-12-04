@@ -82,6 +82,12 @@ func ReconcileBackupConfig(ctx context.Context, instance *corev1beta1.OpenStackC
 			if backupConfig.Spec.NetworkAttachmentDefinitions.Labeling == nil {
 				backupConfig.Spec.NetworkAttachmentDefinitions.Labeling = &defaultLabeling
 			}
+			if backupConfig.Spec.NetworkPolicies.Labeling == nil {
+				backupConfig.Spec.NetworkPolicies.Labeling = &defaultLabeling
+			}
+			if backupConfig.Spec.MultiNetworkPolicies.Labeling == nil {
+				backupConfig.Spec.MultiNetworkPolicies.Labeling = &defaultLabeling
+			}
 		}
 		return nil
 	})

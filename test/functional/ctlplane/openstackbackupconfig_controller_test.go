@@ -21,8 +21,12 @@ import (
 	. "github.com/onsi/gomega"    //revive:disable:dot-imports
 
 	k8s_corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8s_errors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
 	commonbackup "github.com/openstack-k8s-operators/lib-common/modules/common/backup"
@@ -68,6 +72,12 @@ func CreateBackupConfig(name types.NamespacedName) *backupv1.OpenStackBackupConf
 				ExcludeNames: []string{"kube-root-ca.crt", "openshift-service-ca.crt"},
 			},
 			NetworkAttachmentDefinitions: backupv1.ResourceBackupConfig{
+				Labeling: backupLabelingPtr(backupv1.BackupLabelingEnabled),
+			},
+			NetworkPolicies: backupv1.ResourceBackupConfig{
+				Labeling: backupLabelingPtr(backupv1.BackupLabelingEnabled),
+			},
+			MultiNetworkPolicies: backupv1.ResourceBackupConfig{
 				Labeling: backupLabelingPtr(backupv1.BackupLabelingEnabled),
 			},
 		},
@@ -119,6 +129,18 @@ var _ = Describe("OpenStackBackupConfig controller", func() {
 				backupConfigName,
 				ConditionGetterFunc(OpenStackBackupConfigConditionGetter),
 				backupv1.OpenStackBackupConfigNADsReadyCondition,
+				k8s_corev1.ConditionTrue,
+			)
+			th.ExpectCondition(
+				backupConfigName,
+				ConditionGetterFunc(OpenStackBackupConfigConditionGetter),
+				backupv1.OpenStackBackupConfigNetworkPoliciesReadyCondition,
+				k8s_corev1.ConditionTrue,
+			)
+			th.ExpectCondition(
+				backupConfigName,
+				ConditionGetterFunc(OpenStackBackupConfigConditionGetter),
+				backupv1.OpenStackBackupConfigMultiNetworkPoliciesReadyCondition,
 				k8s_corev1.ConditionTrue,
 			)
 			th.ExpectCondition(
@@ -853,6 +875,18 @@ var _ = Describe("OpenStackBackupConfig controller", func() {
 			th.ExpectCondition(
 				backupConfigName,
 				ConditionGetterFunc(OpenStackBackupConfigConditionGetter),
+				backupv1.OpenStackBackupConfigNetworkPoliciesReadyCondition,
+				k8s_corev1.ConditionTrue,
+			)
+			th.ExpectCondition(
+				backupConfigName,
+				ConditionGetterFunc(OpenStackBackupConfigConditionGetter),
+				backupv1.OpenStackBackupConfigMultiNetworkPoliciesReadyCondition,
+				k8s_corev1.ConditionTrue,
+			)
+			th.ExpectCondition(
+				backupConfigName,
+				ConditionGetterFunc(OpenStackBackupConfigConditionGetter),
 				backupv1.OpenStackBackupConfigCRsReadyCondition,
 				k8s_corev1.ConditionTrue,
 			)
@@ -917,5 +951,175 @@ var _ = Describe("OpenStackBackupConfig controller", func() {
 			Expect(k8s_errors.IsForbidden(err)).To(BeTrue())
 			Expect(err.Error()).To(ContainSubstring("Only one OpenStackBackupConfig instance is supported per namespace"))
 		})
+	})
+
+	When("NetworkPolicies exist in the namespace", func() {
+		BeforeEach(func() {
+			backupConfigName = types.NamespacedName{
+				Name:      "test-backup-netpols",
+				Namespace: namespace,
+			}
+
+			userNetpol := &networkingv1.NetworkPolicy{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "user-netpol",
+					Namespace: namespace,
+				},
+				Spec: networkingv1.NetworkPolicySpec{
+					PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+				},
+			}
+			Expect(k8sClient.Create(ctx, userNetpol)).Should(Succeed())
+			DeferCleanup(th.DeleteInstance, userNetpol)
+
+			// operator default NetworkPolicy, owned by a CR
+			operatorNetpol := &networkingv1.NetworkPolicy{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "operator-netpol",
+					Namespace: namespace,
+					OwnerReferences: []metav1.OwnerReference{
+						{
+							APIVersion: "keystone.openstack.org/v1beta1",
+							Kind:       "KeystoneAPI",
+							Name:       "keystone",
+							UID:        "fake-uid",
+						},
+					},
+				},
+				Spec: networkingv1.NetworkPolicySpec{
+					PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+				},
+			}
+			Expect(k8sClient.Create(ctx, operatorNetpol)).Should(Succeed())
+			DeferCleanup(th.DeleteInstance, operatorNetpol)
+
+			backupConfig := CreateBackupConfig(backupConfigName)
+			DeferCleanup(th.DeleteInstance, backupConfig)
+		})
+
+		It("Should label only the user-provided NetworkPolicy", func() {
+			Eventually(func(g Gomega) {
+				np := &networkingv1.NetworkPolicy{}
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{
+					Name: "user-netpol", Namespace: namespace,
+				}, np)).Should(Succeed())
+				g.Expect(np.GetLabels()[commonbackup.BackupRestoreLabel]).To(Equal("true"))
+				g.Expect(np.GetLabels()[commonbackup.BackupRestoreOrderLabel]).To(Equal("10"))
+
+				g.Expect(GetOpenStackBackupConfig(backupConfigName).Status.LabeledResources.NetworkPolicies).To(Equal(1))
+			}, timeout, interval).Should(Succeed())
+
+			np := &networkingv1.NetworkPolicy{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Name: "operator-netpol", Namespace: namespace,
+			}, np)).Should(Succeed())
+			Expect(np.GetLabels()).NotTo(HaveKey(commonbackup.BackupRestoreLabel))
+		})
+	})
+})
+
+// Ordered: the first spec relies on the MultiNetworkPolicy CRD not being
+// installed yet, the second installs it (it stays installed in this envtest).
+var _ = Describe("OpenStackBackupConfig MultiNetworkPolicy", Ordered, func() {
+	var backupConfigName types.NamespacedName
+
+	BeforeEach(func() {
+		backupConfigName = types.NamespacedName{
+			Name:      "test-backup-mnp",
+			Namespace: namespace,
+		}
+		backupConfig := CreateBackupConfig(backupConfigName)
+		DeferCleanup(th.DeleteInstance, backupConfig)
+	})
+
+	It("Should not fail when the MultiNetworkPolicy CRD is not installed", func() {
+		Eventually(func(g Gomega) {
+			cond := GetOpenStackBackupConfig(backupConfigName).Status.Conditions.Get(
+				backupv1.OpenStackBackupConfigMultiNetworkPoliciesReadyCondition)
+			g.Expect(cond).NotTo(BeNil())
+			g.Expect(cond.Status).To(Equal(k8s_corev1.ConditionTrue))
+			g.Expect(cond.Message).To(ContainSubstring("CRD not installed"))
+		}, timeout, interval).Should(Succeed())
+		th.ExpectCondition(
+			backupConfigName,
+			ConditionGetterFunc(OpenStackBackupConfigConditionGetter),
+			condition.ReadyCondition,
+			k8s_corev1.ConditionTrue,
+		)
+	})
+
+	It("Should label user-provided MultiNetworkPolicies once the CRD is installed", func() {
+		preserve := true
+		crd := &apiextensionsv1.CustomResourceDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: "multi-networkpolicies.k8s.cni.cncf.io"},
+			Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+				Group: "k8s.cni.cncf.io",
+				Scope: apiextensionsv1.NamespaceScoped,
+				Names: apiextensionsv1.CustomResourceDefinitionNames{
+					Plural:   "multi-networkpolicies",
+					Singular: "multi-networkpolicy",
+					Kind:     "MultiNetworkPolicy",
+					ListKind: "MultiNetworkPolicyList",
+				},
+				Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
+					Name:    "v1beta1",
+					Served:  true,
+					Storage: true,
+					Schema: &apiextensionsv1.CustomResourceValidation{
+						OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
+							Type:                   "object",
+							XPreserveUnknownFields: &preserve,
+						},
+					},
+				}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, crd)).Should(Succeed())
+
+		mnpGVK := schema.GroupVersionKind{Group: "k8s.cni.cncf.io", Version: "v1beta1", Kind: "MultiNetworkPolicy"}
+		newMNP := func(name string, owners []metav1.OwnerReference) *unstructured.Unstructured {
+			mnp := &unstructured.Unstructured{}
+			mnp.SetGroupVersionKind(mnpGVK)
+			mnp.SetName(name)
+			mnp.SetNamespace(namespace)
+			mnp.SetOwnerReferences(owners)
+			return mnp
+		}
+		userMNP := newMNP("user-mnp", nil)
+		ownedMNP := newMNP("owned-mnp", []metav1.OwnerReference{{
+			APIVersion: "core.openstack.org/v1beta1",
+			Kind:       "OpenStackControlPlane",
+			Name:       "controlplane",
+			UID:        "fake-uid",
+		}})
+		// wait for the CRD to be served
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Create(ctx, userMNP)).Should(Succeed())
+		}, timeout, interval).Should(Succeed())
+		Expect(k8sClient.Create(ctx, ownedMNP)).Should(Succeed())
+		DeferCleanup(th.DeleteInstance, userMNP)
+		DeferCleanup(th.DeleteInstance, ownedMNP)
+
+		// The MNP watch is only set up at manager start, trigger a reconcile via a spec change.
+		Eventually(func(g Gomega) {
+			bc := GetOpenStackBackupConfig(backupConfigName)
+			bc.Spec.MultiNetworkPolicies.RestoreOrder = "10"
+			g.Expect(k8sClient.Update(ctx, bc)).Should(Succeed())
+		}, timeout, interval).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			mnp := &unstructured.Unstructured{}
+			mnp.SetGroupVersionKind(mnpGVK)
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "user-mnp", Namespace: namespace}, mnp)).Should(Succeed())
+			g.Expect(mnp.GetLabels()[commonbackup.BackupRestoreLabel]).To(Equal("true"))
+			g.Expect(mnp.GetLabels()[commonbackup.BackupRestoreOrderLabel]).To(Equal("10"))
+
+			g.Expect(GetOpenStackBackupConfig(backupConfigName).Status.LabeledResources.MultiNetworkPolicies).To(Equal(1))
+		}, timeout, interval).Should(Succeed())
+
+		owned := &unstructured.Unstructured{}
+		owned.SetGroupVersionKind(mnpGVK)
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "owned-mnp", Namespace: namespace}, owned)).Should(Succeed())
+		Expect(owned.GetLabels()).NotTo(HaveKey(commonbackup.BackupRestoreLabel))
 	})
 })

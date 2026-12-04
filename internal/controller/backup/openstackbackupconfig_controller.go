@@ -33,8 +33,10 @@ import (
 
 	k8s_networkingv1 "github.com/k8snetworkplumbingwg/network-attachment-definition-client/pkg/apis/k8s.cni.cncf.io/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -47,6 +49,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+// multiNetworkPolicyCRDName is the CRD providing MultiNetworkPolicy. It is only
+// installed when the cluster admin enables useMultiNetworkPolicy, so it is optional.
+const multiNetworkPolicyCRDName = "multi-networkpolicies.k8s.cni.cncf.io"
+
+// multiNetworkPolicyGVK is the GVK of MultiNetworkPolicy. No Go types are vendored,
+// so it is handled as metadata-only objects.
+var multiNetworkPolicyGVK = schema.GroupVersionKind{
+	Group:   "k8s.cni.cncf.io",
+	Version: "v1beta1",
+	Kind:    "MultiNetworkPolicy",
+}
 
 // OpenStackBackupConfigReconciler reconciles a OpenStackBackupConfig object
 type OpenStackBackupConfigReconciler struct {
@@ -231,6 +245,49 @@ func (r *OpenStackBackupConfigReconciler) labelNetworkAttachmentDefinitions(ctx 
 	return r.labelResourceItems(ctx, log, items, instance.Spec.NetworkAttachmentDefinitions, defaultLabels)
 }
 
+// labelNetworkPolicies labels NetworkPolicies in the target namespace
+func (r *OpenStackBackupConfigReconciler) labelNetworkPolicies(ctx context.Context, log logr.Logger, instance *backupv1beta1.OpenStackBackupConfig) (int, error) {
+	list := &networkingv1.NetworkPolicyList{}
+	if err := r.List(ctx, list, client.InNamespace(instance.Namespace)); err != nil {
+		return 0, err
+	}
+	items := make([]client.Object, len(list.Items))
+	for i := range list.Items {
+		items[i] = &list.Items[i]
+	}
+	defaultLabels := backup.GetRestoreLabels(getRestoreOrder(instance.Spec.NetworkPolicies, instance.Spec.DefaultRestoreOrder), "")
+	return r.labelResourceItems(ctx, log, items, instance.Spec.NetworkPolicies, defaultLabels)
+}
+
+// labelMultiNetworkPolicies labels MultiNetworkPolicies in the target namespace.
+// Returns installed=false (and no error) if the MultiNetworkPolicy CRD is not installed.
+func (r *OpenStackBackupConfigReconciler) labelMultiNetworkPolicies(ctx context.Context, log logr.Logger, instance *backupv1beta1.OpenStackBackupConfig) (int, bool, error) {
+	// Check the (cached) CRD first, a List on a missing kind triggers an API
+	// discovery + RESTMapper reload on every reconcile.
+	if err := r.Get(ctx, types.NamespacedName{Name: multiNetworkPolicyCRDName}, &apiextensionsv1.CustomResourceDefinition{}); err != nil {
+		if errors.IsNotFound(err) {
+			return 0, false, nil
+		}
+		return 0, true, err
+	}
+
+	list := &metav1.PartialObjectMetadataList{}
+	list.SetGroupVersionKind(multiNetworkPolicyGVK.GroupVersion().WithKind(multiNetworkPolicyGVK.Kind + "List"))
+	if err := r.List(ctx, list, client.InNamespace(instance.Namespace)); err != nil {
+		if meta.IsNoMatchError(err) {
+			return 0, false, nil
+		}
+		return 0, true, err
+	}
+	items := make([]client.Object, len(list.Items))
+	for i := range list.Items {
+		items[i] = &list.Items[i]
+	}
+	defaultLabels := backup.GetRestoreLabels(getRestoreOrder(instance.Spec.MultiNetworkPolicies, instance.Spec.DefaultRestoreOrder), "")
+	count, err := r.labelResourceItems(ctx, log, items, instance.Spec.MultiNetworkPolicies, defaultLabels)
+	return count, true, err
+}
+
 // labelCRInstances labels CR instances based on CRD backup-restore labels
 // This labels CRs like OpenStackControlPlane, OpenStackVersion, NetConfig, etc.
 // based on their CRD's backup/restore configuration.
@@ -301,6 +358,8 @@ func (r *OpenStackBackupConfigReconciler) labelCRInstances(ctx context.Context, 
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=k8s.cni.cncf.io,resources=network-attachment-definitions,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=k8s.cni.cncf.io,resources=multi-networkpolicies,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch
 // RBAC for labeling CR instances across all openstack.org API groups.
 // Kubernetes RBAC does not support wildcard group patterns (*.openstack.org),
@@ -368,6 +427,8 @@ func (r *OpenStackBackupConfigReconciler) Reconcile(ctx context.Context, req ctr
 		condition.UnknownCondition(backupv1beta1.OpenStackBackupConfigSecretsReadyCondition, condition.InitReason, condition.InitReason),
 		condition.UnknownCondition(backupv1beta1.OpenStackBackupConfigConfigMapsReadyCondition, condition.InitReason, condition.InitReason),
 		condition.UnknownCondition(backupv1beta1.OpenStackBackupConfigNADsReadyCondition, condition.InitReason, condition.InitReason),
+		condition.UnknownCondition(backupv1beta1.OpenStackBackupConfigNetworkPoliciesReadyCondition, condition.InitReason, condition.InitReason),
+		condition.UnknownCondition(backupv1beta1.OpenStackBackupConfigMultiNetworkPoliciesReadyCondition, condition.InitReason, condition.InitReason),
 		condition.UnknownCondition(backupv1beta1.OpenStackBackupConfigCRsReadyCondition, condition.InitReason, condition.InitReason),
 	)
 	instance.Status.Conditions.Init(&cl)
@@ -445,6 +506,41 @@ func (r *OpenStackBackupConfigReconciler) Reconcile(ctx context.Context, req ctr
 			"%d NADs have backup labels", nadCount))
 	}
 
+	netpolCount, err := r.labelNetworkPolicies(ctx, log, instance)
+	if err != nil {
+		log.Error(err, "Failed to label networkpolicies")
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			backupv1beta1.OpenStackBackupConfigNetworkPoliciesReadyCondition,
+			condition.ErrorReason,
+			condition.SeverityWarning,
+			"Failed to label networkpolicies: %v", err))
+		reconcileErrs = append(reconcileErrs, err)
+	} else {
+		instance.Status.Conditions.Set(condition.TrueCondition(
+			backupv1beta1.OpenStackBackupConfigNetworkPoliciesReadyCondition,
+			"%d NetworkPolicies have backup labels", netpolCount))
+	}
+
+	mnpCount, mnpInstalled, err := r.labelMultiNetworkPolicies(ctx, log, instance)
+	switch {
+	case err != nil:
+		log.Error(err, "Failed to label multi-networkpolicies")
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			backupv1beta1.OpenStackBackupConfigMultiNetworkPoliciesReadyCondition,
+			condition.ErrorReason,
+			condition.SeverityWarning,
+			"Failed to label multi-networkpolicies: %v", err))
+		reconcileErrs = append(reconcileErrs, err)
+	case !mnpInstalled:
+		instance.Status.Conditions.Set(condition.TrueCondition(
+			backupv1beta1.OpenStackBackupConfigMultiNetworkPoliciesReadyCondition,
+			"MultiNetworkPolicy CRD not installed, skipped"))
+	default:
+		instance.Status.Conditions.Set(condition.TrueCondition(
+			backupv1beta1.OpenStackBackupConfigMultiNetworkPoliciesReadyCondition,
+			"%d MultiNetworkPolicies have backup labels", mnpCount))
+	}
+
 	// Label CR instances based on CRD backup-restore labels
 	crCount, err := r.labelCRInstances(ctx, log, instance)
 	if err != nil {
@@ -465,12 +561,14 @@ func (r *OpenStackBackupConfigReconciler) Reconcile(ctx context.Context, req ctr
 	instance.Status.LabeledResources.Secrets = secretCount
 	instance.Status.LabeledResources.ConfigMaps = configMapCount
 	instance.Status.LabeledResources.NetworkAttachmentDefinitions = nadCount
+	instance.Status.LabeledResources.NetworkPolicies = netpolCount
+	instance.Status.LabeledResources.MultiNetworkPolicies = mnpCount
 	instance.Status.LabeledResources.CRs = crCount
 	if len(reconcileErrs) > 0 {
 		return ctrl.Result{}, stderrors.Join(reconcileErrs...)
 	}
 
-	log.Info("Successfully labeled resources", "secrets", secretCount, "configmaps", configMapCount, "nads", nadCount, "crs", crCount)
+	log.Info("Successfully labeled resources", "secrets", secretCount, "configmaps", configMapCount, "nads", nadCount, "netpols", netpolCount, "multinetpols", mnpCount, "crs", crCount)
 	return ctrl.Result{}, nil
 }
 
@@ -560,11 +658,26 @@ func (r *OpenStackBackupConfigReconciler) SetupWithManager(mgr ctrl.Manager) err
 		For(&backupv1beta1.OpenStackBackupConfig{}).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.findBackupConfigForSrc), builder.WithPredicates(backupResourcePredicate)).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.findBackupConfigForSrc), builder.WithPredicates(backupResourcePredicate)).
-		Watches(&k8s_networkingv1.NetworkAttachmentDefinition{}, handler.EnqueueRequestsFromMapFunc(r.findBackupConfigForSrc), builder.WithPredicates(backupResourcePredicate))
+		Watches(&k8s_networkingv1.NetworkAttachmentDefinition{}, handler.EnqueueRequestsFromMapFunc(r.findBackupConfigForSrc), builder.WithPredicates(backupResourcePredicate)).
+		Watches(&networkingv1.NetworkPolicy{}, handler.EnqueueRequestsFromMapFunc(r.findBackupConfigForSrc), builder.WithPredicates(backupResourcePredicate))
+
+	apiReader := mgr.GetAPIReader()
+
+	// Watch MultiNetworkPolicies only if the CRD is installed, a watch on a missing
+	// kind would fail controller start.
+	// shortcut: CRD installed after operator start is not watched (labeling still
+	// happens on the next reconcile), restart the operator to add the watch.
+	if err := apiReader.Get(context.Background(), types.NamespacedName{Name: multiNetworkPolicyCRDName}, &apiextensionsv1.CustomResourceDefinition{}); err == nil {
+		mnp := &metav1.PartialObjectMetadata{}
+		mnp.SetGroupVersionKind(multiNetworkPolicyGVK)
+		bldr = bldr.Watches(mnp, handler.EnqueueRequestsFromMapFunc(r.findBackupConfigForSrc), builder.WithPredicates(backupResourcePredicate))
+		Log.Info("Added watch for MultiNetworkPolicies")
+	} else if !errors.IsNotFound(err) {
+		Log.Error(err, "Failed to check for MultiNetworkPolicy CRD, MultiNetworkPolicies will not be watched")
+	}
 
 	// Build CRD label cache and add watches for CRD instance types.
 	// Uses the API reader since the manager's cache is not started yet.
-	apiReader := mgr.GetAPIReader()
 	cache, err := buildCRDLabelCacheFromReader(apiReader)
 	if err != nil {
 		Log.Error(err, "Failed to build CRD label cache, CR instances will not be watched")
