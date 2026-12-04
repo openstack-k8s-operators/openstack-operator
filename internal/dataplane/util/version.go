@@ -63,6 +63,7 @@ func GetContainerImages(version *openstackv1.OpenStackVersion) openstackv1.Conta
 		containerImages.AnsibleeeImage = version.Status.ContainerImages.AnsibleeeImage
 		containerImages.CeilometerComputeImage = version.Status.ContainerImages.CeilometerComputeImage
 		containerImages.CeilometerIpmiImage = version.Status.ContainerImages.CeilometerIpmiImage
+		containerImages.CyborgAgentImage = version.Status.ContainerImages.CyborgAgentImage
 		containerImages.EdpmFrrImage = version.Status.ContainerImages.EdpmFrrImage
 		//nolint:staticcheck // SA1019: Intentionally using deprecated field for backward compatibility
 		containerImages.EdpmIscsidImage = version.Status.ContainerImages.EdpmIscsidImage
@@ -94,6 +95,7 @@ func GetContainerImages(version *openstackv1.OpenStackVersion) openstackv1.Conta
 		containerImages.AnsibleeeImage = dataplanev1.ContainerImages.AnsibleeeImage
 		containerImages.CeilometerComputeImage = dataplanev1.ContainerImages.CeilometerComputeImage
 		containerImages.CeilometerIpmiImage = dataplanev1.ContainerImages.CeilometerIpmiImage
+		containerImages.CyborgAgentImage = dataplanev1.ContainerImages.CyborgAgentImage
 		containerImages.EdpmFrrImage = dataplanev1.ContainerImages.EdpmFrrImage
 		//nolint:staticcheck // SA1019: Intentionally using deprecated field for backward compatibility
 		containerImages.EdpmIscsidImage = dataplanev1.ContainerImages.EdpmIscsidImage
