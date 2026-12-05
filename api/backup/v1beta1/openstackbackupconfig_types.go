@@ -58,6 +58,18 @@ type OpenStackBackupConfigSpec struct {
 	// +kubebuilder:default={labeling:enabled}
 	NetworkAttachmentDefinitions ResourceBackupConfig `json:"networkAttachmentDefinitions"`
 
+	// NetworkPolicies configuration for backup labeling
+	// Operator default NetworkPolicies have ownerReferences and are skipped.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default={labeling:enabled}
+	NetworkPolicies ResourceBackupConfig `json:"networkPolicies"`
+
+	// MultiNetworkPolicies configuration for backup labeling
+	// Only used when the MultiNetworkPolicy CRD (multi-networkpolicies.k8s.cni.cncf.io) is installed.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default={labeling:enabled}
+	MultiNetworkPolicies ResourceBackupConfig `json:"multiNetworkPolicies"`
+
 }
 
 // ResourceBackupConfig defines backup labeling rules for a resource type
@@ -112,6 +124,14 @@ type ResourceCounts struct {
 	// +kubebuilder:validation:Optional
 	NetworkAttachmentDefinitions int `json:"networkAttachmentDefinitions"`
 
+	// NetworkPolicies is the number of NetworkPolicies labeled for backup
+	// +kubebuilder:validation:Optional
+	NetworkPolicies int `json:"networkPolicies"`
+
+	// MultiNetworkPolicies is the number of MultiNetworkPolicies labeled for backup
+	// +kubebuilder:validation:Optional
+	MultiNetworkPolicies int `json:"multiNetworkPolicies"`
+
 	// CRs is the number of CR instances labeled for backup
 	// +kubebuilder:validation:Optional
 	CRs int `json:"crs"`
@@ -123,6 +143,8 @@ type ResourceCounts struct {
 // +kubebuilder:printcolumn:name="Secrets",type="integer",JSONPath=".status.labeledResources.secrets",description="Labeled Secrets"
 // +kubebuilder:printcolumn:name="ConfigMaps",type="integer",JSONPath=".status.labeledResources.configMaps",description="Labeled ConfigMaps"
 // +kubebuilder:printcolumn:name="NADs",type="integer",JSONPath=".status.labeledResources.networkAttachmentDefinitions",description="Labeled NADs"
+// +kubebuilder:printcolumn:name="NetPols",type="integer",JSONPath=".status.labeledResources.networkPolicies",description="Labeled NetworkPolicies"
+// +kubebuilder:printcolumn:name="MultiNetPols",type="integer",JSONPath=".status.labeledResources.multiNetworkPolicies",description="Labeled MultiNetworkPolicies"
 // +kubebuilder:printcolumn:name="CRs",type="integer",JSONPath=".status.labeledResources.crs",description="Labeled CR instances"
 // +kubebuilder:metadata:labels=backup.openstack.org/restore=true
 // +kubebuilder:metadata:labels=backup.openstack.org/category=controlplane
