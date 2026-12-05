@@ -347,6 +347,11 @@ func resolveGroupAnsibleVars(template *dataplanev1.NodeTemplate, group *ansible.
 		bootcImg := strings.TrimSuffix(*containerImages.OsBootcContainerImage, "-qcow2")
 		group.Vars["edpm_update_system_bootc_os_container_image"] = &bootcImg
 	}
+	if template.Ansible.AnsibleVars["edpm_cyborg_agent_image"] == nil &&
+		group.Vars["edpm_cyborg_agent_image"] == nil &&
+		containerImages.CyborgAgentImage != nil {
+		group.Vars["edpm_cyborg_agent_image"] = containerImages.CyborgAgentImage
+	}
 	if template.Ansible.AnsibleVars["edpm_neutron_dhcp_image"] == nil {
 		group.Vars["edpm_neutron_dhcp_image"] = containerImages.EdpmNeutronDhcpAgentImage
 	}

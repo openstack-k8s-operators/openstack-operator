@@ -262,6 +262,7 @@ var ContainerImageDefaults = openstackv1.ContainerImages{
 		EdpmNeutronSriovAgentImage:    getStrPtr("quay.io/openstack-s2i-containers/openstack-neutron-sriov-agent:master-latest"),
 		// Deprecated: EdpmMultipathdImage is no longer used. multipathd now runs on the host instead of in a container.
 		EdpmMultipathdImage:    getStrPtr("quay.io/podified-antelope-centos9/openstack-multipathd:current-podified"),
+		CyborgAgentImage:       getStrPtr("quay.io/openstack-s2i-containers/openstack-cyborg-agent:master-latest"),
 		NovaComputeImage:       getStrPtr("quay.io/openstack-s2i-containers/openstack-nova-compute:master-latest"),
 		OvnControllerImage:     getStrPtr("quay.io/openstack-s2i-containers/openstack-ovn-controller:master-latest"),
 		EdpmOvnBgpAgentImage:   getStrPtr("quay.io/podified-antelope-centos9/openstack-ovn-bgp-agent:current-podified"),
@@ -311,6 +312,7 @@ func SetupDefaults() {
 			EdpmOvnBgpAgentImage:          getImageDefault("RELATED_IMAGE_EDPM_OVN_BGP_AGENT_IMAGE_URL_DEFAULT", ContainerImageDefaults.EdpmOvnBgpAgentImage),
 			CeilometerComputeImage:        getImageDefault("RELATED_IMAGE_CEILOMETER_COMPUTE_IMAGE_URL_DEFAULT", ContainerImageDefaults.CeilometerComputeImage),
 			CeilometerIpmiImage:           getImageDefault("RELATED_IMAGE_CEILOMETER_COMPUTE_IMAGE_URL_DEFAULT", ContainerImageDefaults.CeilometerIpmiImage),
+			CyborgAgentImage:              getImageDefault("RELATED_IMAGE_CYBORG_AGENT_IMAGE_URL_DEFAULT", ContainerImageDefaults.CyborgAgentImage),
 			NovaComputeImage:              getImageDefault("RELATED_IMAGE_NOVA_COMPUTE_IMAGE_URL_DEFAULT", ContainerImageDefaults.NovaComputeImage),
 			OvnControllerImage:            getImageDefault("RELATED_IMAGE_OVN_CONTROLLER_IMAGE_URL_DEFAULT", ContainerImageDefaults.OvnControllerImage),
 			OsContainerImage:              getImageDefault("RELATED_IMAGE_OS_CONTAINER_IMAGE_URL_DEFAULT", ContainerImageDefaults.OsContainerImage),
