@@ -10,4 +10,5 @@ spec:
     - secretRef:
         name: logging-compute-config-data
   playbook: osp.edpm.telemetry_logging
+  caCerts: combined-ca-bundle
   edpmServiceType: logging
