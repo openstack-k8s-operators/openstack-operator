@@ -21,6 +21,7 @@ import (
 	"github.com/openstack-k8s-operators/lib-common/modules/common/tls"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/util"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -146,6 +147,17 @@ type ConfigMount struct {
 	MountPath string `json:"mountPath"`
 }
 
+// AssistantNetworkPolicySpec configures destinations beyond the Assistant's
+// DNS, Kubernetes API, Lightspeed and in-cluster MCP connections.
+type AssistantNetworkPolicySpec struct {
+	// AdditionalEgress appends explicit NetworkPolicy rules, for example a Git
+	// server's IP range and HTTPS port. External hostnames cannot be represented
+	// by NetworkPolicy; use an IP range or an administrator-managed egress proxy.
+	// Rules are additive and can broaden the default restrictions.
+	// +kubebuilder:validation:Optional
+	AdditionalEgress []networkingv1.NetworkPolicyEgressRule `json:"additionalEgress,omitempty"`
+}
+
 // OpenStackAssistantSpec defines the desired state of OpenStackAssistant
 type OpenStackAssistantSpec struct {
 	// ContainerImage is the agent/harness image (will be set to the
@@ -173,6 +185,12 @@ type OpenStackAssistantSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	MCPServers []MCPServerRef `json:"mcpServers,omitempty"`
+
+	// NetworkPolicy configures additional outbound connections. An egress policy
+	// restricting the Assistant to required destinations is created even when
+	// this field is omitted. It does not alter the ServiceAccount's API permissions.
+	// +kubebuilder:validation:Optional
+	NetworkPolicy *AssistantNetworkPolicySpec `json:"networkPolicy,omitempty"`
 
 	// +kubebuilder:validation:Optional
 	// +operator-sdk:csv:customresourcedefinitions:type=spec
