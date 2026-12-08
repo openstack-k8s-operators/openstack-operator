@@ -116,6 +116,21 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		t.Fatal("Assistant pod was not created")
 	}
 	policy := &networkingv1.NetworkPolicy{}
+	if err := k8sClient.Get(ctx, key, policy); !apierrors.IsNotFound(err) {
+		t.Fatalf("standalone Assistant should start without a managed policy, got %v", err)
+	}
+	setMode := func(mode string) {
+		t.Helper()
+		if err := k8sClient.Get(ctx, key, instance); err != nil {
+			t.Fatal(err)
+		}
+		instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{Mode: mode}
+		if err := k8sClient.Update(ctx, instance); err != nil {
+			t.Fatal(err)
+		}
+		reconcile()
+	}
+	setMode("Egress")
 	if err := k8sClient.Get(ctx, key, policy); err != nil {
 		t.Fatal(err)
 	}
@@ -144,53 +159,33 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		}
 	}
 
-	// Exercise the new CRD field through the API. Additional connections can
-	// be added and removed without restarting the Assistant.
+	// Extra destinations are managed independently of the operator baseline.
 	previousPolicyPodUID := pod.UID
-	if err := k8sClient.Get(ctx, key, instance); err != nil {
+	extra := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "allow-git", Namespace: key.Namespace},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: policy.Spec.PodSelector,
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+			Egress: []networkingv1.NetworkPolicyEgressRule{{
+				To:    []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: "192.0.2.60/32"}}},
+				Ports: []networkingv1.NetworkPolicyPort{{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(443))}},
+			}},
+		},
+	}
+	if err := k8sClient.Create(ctx, extra); err != nil {
 		t.Fatal(err)
 	}
-	instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{
-		AdditionalEgress: []networkingv1.NetworkPolicyEgressRule{{
-			To:    []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: "192.0.2.60/32"}}},
-			Ports: []networkingv1.NetworkPolicyPort{{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(443))}},
-		}},
+	extraVersion := extra.ResourceVersion
+	setMode("Disabled")
+	if err := k8sClient.Get(ctx, key, policy); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected the managed policy to be removed, got %v", err)
 	}
-	if err := k8sClient.Update(ctx, instance); err != nil {
+	setMode("Egress")
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(extra), extra); err != nil || extraVersion != extra.ResourceVersion {
+		t.Fatalf("controller modified the standalone policy: %v", err)
+	}
+	if err := k8sClient.Delete(ctx, extra); err != nil {
 		t.Fatal(err)
-	}
-	reconcile()
-	if err := k8sClient.Get(ctx, key, policy); err != nil {
-		t.Fatal(err)
-	}
-	foundAdditional := false
-	for _, rule := range policy.Spec.Egress {
-		for _, peer := range rule.To {
-			if peer.IPBlock != nil && peer.IPBlock.CIDR == "192.0.2.60/32" {
-				foundAdditional = true
-			}
-		}
-	}
-	if !foundAdditional {
-		t.Fatal("explicit additional egress missing after API round trip")
-	}
-	if err := k8sClient.Get(ctx, key, instance); err != nil {
-		t.Fatal(err)
-	}
-	instance.Spec.NetworkPolicy = nil
-	if err := k8sClient.Update(ctx, instance); err != nil {
-		t.Fatal(err)
-	}
-	reconcile()
-	if err := k8sClient.Get(ctx, key, policy); err != nil {
-		t.Fatal(err)
-	}
-	for _, rule := range policy.Spec.Egress {
-		for _, peer := range rule.To {
-			if peer.IPBlock != nil && peer.IPBlock.CIDR == "192.0.2.60/32" {
-				t.Fatal("removed additional connection remains allowed")
-			}
-		}
 	}
 	if err := k8sClient.Get(ctx, key, pod); err != nil || pod.UID != previousPolicyPodUID {
 		t.Fatal("network policy changes should not replace the Assistant pod")

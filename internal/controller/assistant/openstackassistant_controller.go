@@ -52,6 +52,7 @@ import (
 	"github.com/openstack-k8s-operators/lib-common/modules/common/configmap"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/env"
 	helper "github.com/openstack-k8s-operators/lib-common/modules/common/helper"
+	"github.com/openstack-k8s-operators/lib-common/modules/common/networkpolicy"
 	common_rbac "github.com/openstack-k8s-operators/lib-common/modules/common/rbac"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/tls"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/util"
@@ -214,12 +215,17 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{}, err
 	}
 
+	egressEnabled := instance.Spec.NetworkPolicy.EgressEnabled()
+	if !egressEnabled {
+		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant egress policy disabled")
+	}
+
 	// Dependencies can change without changing the Assistant generation. If
 	// reconciliation returns before we can derive the current destinations,
 	// revoke the previous rules even when the existing pod is still running.
 	networkInputsResolved := false
 	defer func() {
-		if networkInputsResolved {
+		if !egressEnabled || networkInputsResolved {
 			return
 		}
 		err := r.applyNetworkPolicy(ctx, instance, isolatedEgressSpec(instance))
@@ -388,13 +394,15 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	// Apply the complete egress policy before starting or replacing the pod.
 	networkInputsResolved = true
-	if err := r.reconcileNetworkPolicy(ctx, instance, spec); err != nil {
-		instance.Status.Conditions.Set(condition.FalseCondition(
-			assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
-			condition.ErrorReason, condition.SeverityWarning, "Cannot configure Assistant egress: %s", err))
-		return ctrl.Result{}, err
+	if egressEnabled {
+		if err := r.reconcileNetworkPolicy(ctx, instance, spec); err != nil {
+			instance.Status.Conditions.Set(condition.FalseCondition(
+				assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
+				condition.ErrorReason, condition.SeverityWarning, "Cannot configure Assistant egress: %s", err))
+			return ctrl.Result{}, err
+		}
+		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant egress policy configured")
 	}
-	instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant egress policy configured")
 
 	podSpecHash, err := util.ObjectHash(spec)
 	if err != nil {
@@ -872,6 +880,16 @@ func isolatedEgressSpec(instance *assistantv1.OpenStackAssistant) networkingv1.N
 }
 
 func (r *OpenStackAssistantReconciler) ensureInitialNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant) error {
+	if !instance.Spec.NetworkPolicy.EgressEnabled() {
+		policy := &networkingv1.NetworkPolicy{}
+		if err := r.Get(ctx, client.ObjectKeyFromObject(instance), policy); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if !metav1.IsControlledBy(policy, instance) {
+			return nil
+		}
+		return client.IgnoreNotFound(r.Delete(ctx, policy, client.Preconditions{UID: &policy.UID, ResourceVersion: &policy.ResourceVersion}))
+	}
 	// Add the policy selector to an existing owned pod during an upgrade, even
 	// when configuration discovery is not ready to reach pod reconciliation.
 	assistantPod := &corev1.Pod{}
@@ -886,7 +904,7 @@ func (r *OpenStackAssistantReconciler) ensureInitialNetworkPolicy(ctx context.Co
 			}
 			if needsLabels {
 				before := assistantPod.DeepCopy()
-				assistantPod.Labels = util.MergeStringMaps(assistantPod.Labels, labels)
+				assistantPod.Labels = util.MergeStringMaps(labels, assistantPod.Labels)
 				if err := r.Patch(ctx, assistantPod, client.MergeFrom(before)); err != nil {
 					return err
 				}
@@ -905,30 +923,11 @@ func (r *OpenStackAssistantReconciler) ensureInitialNetworkPolicy(ctx context.Co
 		if policy.Annotations[networkGenerationAnnotation] == strconv.FormatInt(instance.Generation, 10) {
 			return nil
 		}
-		// Revoke previous allowances before resolving a changed CR. Otherwise a
-		// removed additional rule could remain active while another input is
-		// missing or invalid and reconciliation returns early.
-		before := policy.DeepCopy()
-		policy.Spec = isolatedEgressSpec(instance)
-		policy.Annotations = util.MergeStringMaps(policy.Annotations, map[string]string{
-			networkGenerationAnnotation: strconv.FormatInt(instance.Generation, 10),
-		})
-		return r.Patch(ctx, policy, client.MergeFrom(before))
-	}
-	if !k8s_errors.IsNotFound(err) {
+	} else if !k8s_errors.IsNotFound(err) {
 		return err
 	}
-	policy = &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: instance.Name, Namespace: instance.Namespace,
-			Annotations: map[string]string{networkGenerationAnnotation: strconv.FormatInt(instance.Generation, 10)},
-		},
-		Spec: isolatedEgressSpec(instance),
-	}
-	if err := controllerutil.SetControllerReference(instance, policy, r.Scheme); err != nil {
-		return err
-	}
-	return r.Create(ctx, policy)
+	// Start isolated before resolving new or changed configuration.
+	return r.applyNetworkPolicy(ctx, instance, isolatedEgressSpec(instance))
 }
 
 func (r *OpenStackAssistantReconciler) reconcileNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant, podSpec corev1.PodSpec) error {
@@ -941,15 +940,45 @@ func (r *OpenStackAssistantReconciler) reconcileNetworkPolicy(ctx context.Contex
 }
 
 func (r *OpenStackAssistantReconciler) applyNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant, spec networkingv1.NetworkPolicySpec) error {
-	policy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace}}
-	_, err := controllerutil.CreateOrPatch(ctx, r.Client, policy, func() error {
-		if !metav1.IsControlledBy(policy, instance) {
-			return fmt.Errorf("NetworkPolicy %s is not owned by this Assistant", instance.Name)
-		}
-		policy.Spec = spec
-		return nil
-	})
+	policy := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace,
+			Annotations: map[string]string{networkGenerationAnnotation: strconv.FormatInt(instance.Generation, 10)}},
+		Spec: spec,
+	}
+	h, err := helper.NewHelper(instance, &ownedPolicyClient{Client: r.Client, owner: instance}, r.Kclient, r.Scheme, r.GetLogger(ctx))
+	if err != nil {
+		return err
+	}
+	result, err := networkpolicy.NewNetworkPolicy(policy, time.Second).CreateOrPatch(ctx, h)
+	if err == nil && result != (ctrl.Result{}) {
+		return fmt.Errorf("assistant NetworkPolicy %s is not available yet", instance.Name)
+	}
 	return err
+}
+
+// The shared helper sets a controller reference on existing objects. Only
+// expose policies already owned by this Assistant and condition writes on
+// the observed version so a same-name replacement cannot be adopted.
+type ownedPolicyClient struct {
+	client.Client
+	owner    *assistantv1.OpenStackAssistant
+	observed *networkingv1.NetworkPolicy
+}
+
+func (c *ownedPolicyClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	policy := obj.(*networkingv1.NetworkPolicy)
+	if !metav1.IsControlledBy(policy, c.owner) {
+		return fmt.Errorf("NetworkPolicy %s is not owned by this Assistant", key)
+	}
+	c.observed = policy.DeepCopy()
+	return nil
+}
+
+func (c *ownedPolicyClient) Patch(ctx context.Context, obj client.Object, _ client.Patch, opts ...client.PatchOption) error {
+	return c.Client.Patch(ctx, obj, client.MergeFromWithOptions(c.observed, client.MergeFromWithOptimisticLock{}), opts...)
 }
 
 func (r *OpenStackAssistantReconciler) findAssistantsForNetworkChange(ctx context.Context, obj client.Object) []reconcile.Request {
@@ -963,6 +992,9 @@ func (r *OpenStackAssistantReconciler) findAssistantsForNetworkChange(ctx contex
 	}
 	requests := make([]reconcile.Request, 0, len(assistants.Items))
 	for _, assistant := range assistants.Items {
+		if !assistant.Spec.NetworkPolicy.EgressEnabled() {
+			continue
+		}
 		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&assistant)})
 	}
 	return requests

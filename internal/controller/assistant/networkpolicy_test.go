@@ -21,6 +21,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -39,6 +40,7 @@ func networkReconciler(t *testing.T, objects ...client.Object) (*OpenStackAssist
 		}
 	}
 	instance := &assistantv1.OpenStackAssistant{ObjectMeta: metav1.ObjectMeta{Name: "assistant", Namespace: "openstack", UID: types.UID("one")}}
+	instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{Mode: "Egress"}
 	return &OpenStackAssistantReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build(), Scheme: scheme}, instance
 }
 
@@ -153,7 +155,7 @@ func TestNetworkPolicyRevokesAccessWhenDiscoveryFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Missing API discovery data must close access rather than retaining the
-	// previous rule. This also covers removal of the last external allowance.
+	// previous rule.
 	if err := r.reconcileNetworkPolicy(ctx, instance, corev1.PodSpec{}); err == nil {
 		t.Fatal("expected a discovery error")
 	}
@@ -170,5 +172,45 @@ func TestNetworkPolicyRevokesAccessWhenDiscoveryFails(t *testing.T) {
 	}
 	if err := r.Get(ctx, client.ObjectKeyFromObject(instance), policy); err != nil || len(policy.Spec.Egress) != 0 {
 		t.Fatal("changed CR retained old allowances before input discovery")
+	}
+}
+
+func TestDisabledModePreservesUnownedPolicy(t *testing.T) {
+	foreign := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "assistant", Namespace: "openstack"}}
+	r, instance := networkReconciler(t, foreign)
+	instance.Spec.NetworkPolicy = nil
+	if err := r.ensureInitialNetworkPolicy(context.Background(), instance); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(instance), foreign); err != nil {
+		t.Fatalf("administrator policy was removed: %v", err)
+	}
+}
+
+func TestPolicyPatchRejectsOwnershipChange(t *testing.T) {
+	r, instance := networkReconciler(t)
+	ctx := context.Background()
+	if err := r.ensureInitialNetworkPolicy(ctx, instance); err != nil {
+		t.Fatal(err)
+	}
+	writer := &ownedPolicyClient{Client: r.Client, owner: instance}
+	policy := &networkingv1.NetworkPolicy{}
+	if err := writer.Get(ctx, client.ObjectKeyFromObject(instance), policy); err != nil {
+		t.Fatal(err)
+	}
+	changed := policy.DeepCopy()
+	changed.OwnerReferences = nil
+	if err := r.Update(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+	policy.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{{}}
+	if err := writer.Patch(ctx, policy, client.MergeFrom(writer.observed)); !apierrors.IsConflict(err) {
+		t.Fatalf("expected a conflict after ownership changed, got %v", err)
+	}
+	if err := r.reconcileNetworkPolicy(ctx, instance, corev1.PodSpec{}); err == nil {
+		t.Fatal("a fresh reconcile must preserve the independently owned resource")
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(instance), policy); err != nil || len(policy.OwnerReferences) != 0 || len(policy.Spec.Egress) != 0 {
+		t.Fatalf("foreign policy was modified: %v", err)
 	}
 }

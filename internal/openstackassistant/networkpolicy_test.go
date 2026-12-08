@@ -14,10 +14,10 @@ package openstackassistant
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
-	assistantv1 "github.com/openstack-k8s-operators/openstack-operator/api/assistant/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -99,13 +99,12 @@ func TestAssistantNetworkPolicyDefaults(t *testing.T) {
 func TestEndpointEgress(t *testing.T) {
 	for _, tc := range []struct {
 		name, endpoint, errorContains string
-		additional                    bool
+		external                      bool
 	}{
 		{name: "service", endpoint: "https://lightspeed-stack.openstack.svc:8443/v1"},
 		{name: "cluster suffix", endpoint: "https://lightspeed-stack.openstack.svc.cluster.local.:8443/v1"},
 		{name: "short service", endpoint: "https://lightspeed-stack:8443/v1"},
-		{name: "external requires declaration", endpoint: "https://git.example.test", errorContains: "additionalEgress"},
-		{name: "external declared", endpoint: "https://git.example.test", additional: true},
+		{name: "external hostname", endpoint: "https://git.example.test", external: true},
 		{name: "missing service", endpoint: "http://missing.openstack.svc", errorContains: "discover Service"},
 		{name: "wrong port", endpoint: "https://lightspeed-stack.openstack.svc:443", errorContains: "no matching TCP port"},
 		{name: "bad port", endpoint: "https://lightspeed-stack:65536", errorContains: "between 1 and 65535"},
@@ -113,7 +112,10 @@ func TestEndpointEgress(t *testing.T) {
 		{name: "wrong scheme", endpoint: "ftp://example.test", errorContains: "HTTP(S)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := endpointEgress(context.Background(), networkTestClient(t, testBackendService()), "openstack", tc.endpoint, tc.additional)
+			rules, err := endpointEgress(context.Background(), networkTestClient(t, testBackendService()), "openstack", tc.endpoint)
+			if tc.external && len(rules) != 0 {
+				t.Fatal("external hostname must not add an automatic allowance")
+			}
 			if tc.errorContains == "" && err != nil {
 				t.Fatal(err)
 			}
@@ -128,13 +130,9 @@ func TestEndpointEgressDoesNotBroadenSelectorlessService(t *testing.T) {
 	service := testBackendService()
 	service.Spec.Selector = nil
 	reader := networkTestClient(t, service)
-	_, err := endpointEgress(context.Background(), reader, "openstack", "https://lightspeed-stack:8443", false)
-	if err == nil {
-		t.Fatal("selectorless Service must require explicit rules")
-	}
-	rules, err := endpointEgress(context.Background(), reader, "openstack", "https://lightspeed-stack:8443", true)
+	rules, err := endpointEgress(context.Background(), reader, "openstack", "https://lightspeed-stack:8443")
 	if err != nil || len(rules) != 0 {
-		t.Fatal("explicit rules must not cause a namespace-wide automatic allow")
+		t.Fatalf("selectorless Service should add no allowance, got %v, %v", rules, err)
 	}
 }
 
@@ -164,23 +162,18 @@ func TestNetworkPolicyUsesEffectiveEnvironmentAndAdditionalModels(t *testing.T) 
 	}
 }
 
-func TestNetworkPolicyValueFromRequiresExplicitRules(t *testing.T) {
+func TestNetworkPolicyValueFromKeepsBaseline(t *testing.T) {
 	instance := newTestInstance()
-	instance.Spec.Env = []corev1.EnvVar{{Name: "LIGHTSPEED_URL", ValueFrom: &corev1.EnvVarSource{}}}
-	pod := AssistantPodSpec(instance, "hash", nil)
-	_, err := AssistantNetworkPolicy(context.Background(), networkTestClient(t), instance, pod)
-	if err == nil || !strings.Contains(err.Error(), "valueFrom") {
-		t.Fatalf("expected an explicit destination requirement, got %v", err)
-	}
-	extra := ipEgress("192.0.2.50", 443, corev1.ProtocolTCP)
-	instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{AdditionalEgress: []networkingv1.NetworkPolicyEgressRule{extra}}
-	policy, err := AssistantNetworkPolicy(context.Background(), networkTestClient(t), instance, pod)
+	reader := networkTestClient(t)
+	pod := corev1.PodSpec{Containers: []corev1.Container{{Name: "assistant"}}}
+	baseline, err := AssistantNetworkPolicy(context.Background(), reader, instance, pod)
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy.Spec.Egress[1].To[0].IPBlock.CIDR = "192.0.2.51/32"
-	if instance.Spec.NetworkPolicy.AdditionalEgress[0].To[0].IPBlock.CIDR != "192.0.2.50/32" {
-		t.Fatal("building a policy must not mutate the CR's additional rules")
+	pod.Containers[0].Env = []corev1.EnvVar{{Name: "LIGHTSPEED_URL", ValueFrom: &corev1.EnvVarSource{}}}
+	policy, err := AssistantNetworkPolicy(context.Background(), reader, instance, pod)
+	if err != nil || !reflect.DeepEqual(baseline, policy) {
+		t.Fatalf("valueFrom should leave the baseline intact, got %v, %v", policy, err)
 	}
 }
 
@@ -213,7 +206,7 @@ func TestNetworkPolicyFollowsServiceChanges(t *testing.T) {
 }
 
 func TestMappedIPv4EndpointDoesNotAllowIPv6Range(t *testing.T) {
-	rules, err := endpointEgress(context.Background(), networkTestClient(t), "openstack", "https://[::ffff:192.0.2.20]:8443", false)
+	rules, err := endpointEgress(context.Background(), networkTestClient(t), "openstack", "https://[::ffff:192.0.2.20]:8443")
 	if err != nil {
 		t.Fatal(err)
 	}

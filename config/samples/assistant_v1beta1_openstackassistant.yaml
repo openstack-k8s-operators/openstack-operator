@@ -31,13 +31,7 @@ spec:
   # Or remove the entire Developer extension with:
   #   - name: OPENSTACK_GOOSE_DEVELOPER_ENABLED
   #     value: "false"
-  # Outbound connections are restricted automatically. To permit a specific
-  # external HTTPS destination (replace the documentation address):
-  # networkPolicy:
-  #   additionalEgress:
-  #     - to:
-  #         - ipBlock:
-  #             cidr: 192.0.2.10/32
-  #       ports:
-  #         - protocol: TCP
-  #           port: 443
+  # Opt into the operator-managed baseline. Allow extra destinations with
+  # separate NetworkPolicy objects selecting this Assistant.
+  networkPolicy:
+    mode: Egress

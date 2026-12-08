@@ -54,14 +54,8 @@ func AssistantNetworkPolicy(ctx context.Context, reader client.Reader, instance 
 			Egress:      []networkingv1.NetworkPolicyEgressRule{dnsEgress()},
 		},
 	}
-	if instance.Spec.NetworkPolicy != nil {
-		for _, rule := range instance.Spec.NetworkPolicy.AdditionalEgress {
-			policy.Spec.Egress = append(policy.Spec.Egress, *rule.DeepCopy())
-		}
-	}
-	hasAdditionalEgress := instance.Spec.NetworkPolicy != nil && len(instance.Spec.NetworkPolicy.AdditionalEgress) > 0
 	appendEndpoint := func(endpoint string) error {
-		rules, err := endpointEgress(ctx, reader, instance.Namespace, endpoint, hasAdditionalEgress)
+		rules, err := endpointEgress(ctx, reader, instance.Namespace, endpoint)
 		if err == nil {
 			policy.Spec.Egress = append(policy.Spec.Egress, rules...)
 		}
@@ -115,9 +109,8 @@ func AssistantNetworkPolicy(ctx context.Context, reader client.Reader, instance 
 			continue
 		}
 		if env.ValueFrom != nil {
-			if !hasAdditionalEgress {
-				return nil, fmt.Errorf("%s uses valueFrom; configure spec.networkPolicy.additionalEgress for its destinations", env.Name)
-			}
+			// ConfigMap and Secret values can change independently. The
+			// administrator supplies any corresponding destination rules.
 			continue
 		}
 		endpoints := []string{env.Value}
@@ -167,7 +160,7 @@ func dnsEgress() networkingv1.NetworkPolicyEgressRule {
 	}
 }
 
-func endpointEgress(ctx context.Context, reader client.Reader, namespace, endpoint string, hasAdditionalEgress bool) ([]networkingv1.NetworkPolicyEgressRule, error) {
+func endpointEgress(ctx context.Context, reader client.Reader, namespace, endpoint string) ([]networkingv1.NetworkPolicyEgressRule, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return nil, fmt.Errorf("expected an HTTP(S) endpoint without user information")
@@ -191,20 +184,15 @@ func endpointEgress(ctx context.Context, reader client.Reader, namespace, endpoi
 	if len(parts) >= 3 && parts[2] == "svc" {
 		namespace = parts[1]
 	} else if len(parts) != 1 {
-		if hasAdditionalEgress {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("external endpoints require spec.networkPolicy.additionalEgress")
+		// External DNS names cannot be represented by a Kubernetes NetworkPolicy.
+		return nil, nil
 	}
 	service := &corev1.Service{}
 	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: serviceName}, service); err != nil {
 		return nil, fmt.Errorf("discover Service %s/%s: %w", namespace, serviceName, err)
 	}
-	if len(service.Spec.Selector) == 0 {
-		if hasAdditionalEgress {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("service %s/%s has no pod selector; configure spec.networkPolicy.additionalEgress", namespace, serviceName)
+	if service.Spec.Type == corev1.ServiceTypeExternalName || len(service.Spec.Selector) == 0 {
+		return nil, nil
 	}
 	for _, servicePort := range service.Spec.Ports {
 		if servicePort.Port != int32(port) || (servicePort.Protocol != "" && servicePort.Protocol != corev1.ProtocolTCP) {
