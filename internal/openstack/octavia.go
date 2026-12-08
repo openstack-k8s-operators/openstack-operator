@@ -293,7 +293,14 @@ func ReconcileOctavia(ctx context.Context, instance *corev1beta1.OpenStackContro
 		helper.GetLogger().Info(fmt.Sprintf("Octavia %s - %s", octavia.Name, op))
 	}
 
-	if octavia.Status.ObservedGeneration == octavia.Generation && octavia.IsReady() {
+	// Octavia.IsReady() only inspects the per-component ready counts, and the
+	// octavia-operator never resets those counts while a child has not caught
+	// up with the generation written to it, so during a rolling update they
+	// still describe the previous generation.  The Octavia "Ready" condition
+	// does track the rollout, so use it as the readiness signal instead.
+	octaviaObservedCurrentGen := octavia.Status.ObservedGeneration == octavia.Generation
+
+	if octaviaObservedCurrentGen && octavia.Status.Conditions.IsTrue(condition.ReadyCondition) {
 		helper.GetLogger().Info("Octavia ready condition is true")
 		instance.Status.ContainerImages.OctaviaAPIImage = version.Status.ContainerImages.OctaviaAPIImage
 		instance.Status.ContainerImages.OctaviaWorkerImage = version.Status.ContainerImages.OctaviaWorkerImage
@@ -302,11 +309,20 @@ func ReconcileOctavia(ctx context.Context, instance *corev1beta1.OpenStackContro
 		instance.Status.ContainerImages.OctaviaApacheImage = version.Status.ContainerImages.ApacheImage
 		instance.Status.ContainerImages.OctaviaRsyslogImage = version.Status.ContainerImages.OctaviaRsyslogImage
 		instance.Status.Conditions.MarkTrue(corev1beta1.OpenStackControlPlaneOctaviaReadyCondition, corev1beta1.OpenStackControlPlaneOctaviaReadyMessage)
+	} else if !octaviaObservedCurrentGen {
+		// The child has not observed the generation the control plane just
+		// wrote, so its conditions still describe the previous generation and
+		// mirroring them would surface a stale Ready.
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			corev1beta1.OpenStackControlPlaneOctaviaReadyCondition,
+			condition.RequestedReason,
+			condition.SeverityInfo,
+			corev1beta1.OpenStackControlPlaneOctaviaReadyRunningMessage))
 	} else {
 		// We want to mirror the condition of the highest priority from the Octavia resource into the instance
 		// under the condition of type OpenStackControlPlaneOctaviaReadyCondition, but only if the sub-resource
-		// currently has any conditions (which won't be true for the initial creation of the sub-resource, since
-		// it has not gone through a reconcile loop yet to have any conditions).  If this condition ends up being
+		// currently has any conditions (which can happen once it has observed the generation written to it but
+		// has not populated any conditions yet).  If this condition ends up being
 		// the highest priority condition in the OpenStackControlPlane, it will appear in the OpenStackControlPlane's
 		// "Ready" condition at the end of the reconciliation loop, clearly surfacing the condition to the user in
 		// the "oc get oscontrolplane -n <namespace>" output.
