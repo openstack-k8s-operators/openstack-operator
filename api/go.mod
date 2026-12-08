@@ -7,27 +7,27 @@ require (
 	github.com/go-playground/validator/v10 v10.30.3
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
-	github.com/openstack-k8s-operators/barbican-operator/api v0.6.1-0.20261208065735-681e7d1b9863
-	github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261208070044-99861e721932
-	github.com/openstack-k8s-operators/designate-operator/api v0.6.1-0.20261208070348-3df954baf3de
-	github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261208065735-ddc888fcb984
-	github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261208070043-a11435673619
-	github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261208070350-15a5159ec880
+	github.com/openstack-k8s-operators/barbican-operator/api v0.6.1-0.20261208120729-2e5f76af0ad1
+	github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261208120727-d62019b5e8d4
+	github.com/openstack-k8s-operators/designate-operator/api v0.6.1-0.20261208120725-20ece3c3d337
+	github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261208120726-8fe8aa41d5d1
+	github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261208120724-2468240d2d96
+	github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261208120727-d79c5c04a770
 	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261208070044-dd3e9aaa15de
-	github.com/openstack-k8s-operators/ironic-operator/api v0.6.1-0.20261208072210-ca8a44b483bd
-	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261208070349-c08980bcedd1
+	github.com/openstack-k8s-operators/ironic-operator/api v0.6.1-0.20261208120725-c47bea826912
+	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261208120729-5b9876f9f080
 	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261207152910-009c9c508f8b
 	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261207152910-009c9c508f8b
-	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261208070042-63df5a244871
+	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261208120728-4745c0fbfa9a
 	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261208070349-b1379cb22e10
-	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261208070351-516c1108880b
-	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261208070655-3a871b7941fc
-	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261208070349-75a3cc54b53e
-	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261208070042-6adc6e6c5ecf
-	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261208070040-65feab6fde80
-	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261208070041-1024528ea643
-	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261208070041-06a21e361d43
-	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261208070656-27b8c17c51a9
+	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261208120727-2a7296914b3a
+	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261208120724-f63652d2ff1b
+	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261208120726-0fec03b48574
+	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261208102438-1f6f33690e18
+	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261208112215-84a9f092f4d3
+	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261208120726-d216712351d1
+	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261208120723-413da7ccb82b
+	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261208121357-8952db947fa3
 	github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring v0.77.1-rhobs1 // indirect
 	github.com/rhobs/observability-operator v1.0.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
