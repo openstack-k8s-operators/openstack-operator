@@ -26,7 +26,7 @@ require (
 	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261202192026-66fd99c2ee95
 	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261128104256-2d3623331a0e
 	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261128075359-fe292b58a9fe
-	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261201213917-771634f74593
+	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261209142433-675880de926b
 	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261201103222-72d22993f604
 	github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring v0.77.1-rhobs1 // indirect
 	github.com/rhobs/observability-operator v1.0.0 // indirect
