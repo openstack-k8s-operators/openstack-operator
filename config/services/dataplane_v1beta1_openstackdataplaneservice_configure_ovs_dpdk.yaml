@@ -5,3 +5,6 @@ metadata:
 spec:
   playbook: osp.edpm.configure_ovs_dpdk
   edpmServiceType: configure-ovs-dpdk
+  dependsOn:
+    - bootstrap
+    - download-cache

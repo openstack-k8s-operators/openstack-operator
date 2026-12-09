@@ -5,3 +5,5 @@ metadata:
 spec:
   playbook: osp.edpm.ceph_hci_pre
   edpmServiceType: ceph-hci-pre
+  dependsOn:
+    - bootstrap
