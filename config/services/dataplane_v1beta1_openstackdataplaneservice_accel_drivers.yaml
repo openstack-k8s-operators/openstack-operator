@@ -6,3 +6,6 @@ metadata:
 spec:
   playbook: osp.edpm.accel_drivers
   edpmServiceType: accel-drivers
+  dependsOn:
+    - bootstrap
+    - download-cache

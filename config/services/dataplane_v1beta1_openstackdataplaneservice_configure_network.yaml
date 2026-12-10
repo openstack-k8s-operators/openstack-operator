@@ -7,3 +7,5 @@ spec:
   edpmServiceType: configure-network
   dependsOn:
     - bootstrap
+    - download-cache
+    - configure-ovs-dpdk
