@@ -506,6 +506,7 @@ rules:
 - apiGroups:
   - k8s.cni.cncf.io
   resources:
+  - multi-networkpolicies
   - network-attachment-definitions
   verbs:
   - get

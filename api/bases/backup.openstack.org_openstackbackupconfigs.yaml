@@ -35,6 +35,14 @@ spec:
       jsonPath: .status.labeledResources.networkAttachmentDefinitions
       name: NADs
       type: integer
+    - description: Labeled NetworkPolicies
+      jsonPath: .status.labeledResources.networkPolicies
+      name: NetPols
+      type: integer
+    - description: Labeled MultiNetworkPolicies
+      jsonPath: .status.labeledResources.multiNetworkPolicies
+      name: MultiNetPols
+      type: integer
     - description: Labeled CR instances
       jsonPath: .status.labeledResources.crs
       name: CRs
@@ -115,11 +123,93 @@ spec:
                 description: DefaultRestoreOrder is the restore order assigned to
                   user-provided resources
                 type: string
+              multiNetworkPolicies:
+                default:
+                  labeling: enabled
+                description: |-
+                  MultiNetworkPolicies configuration for backup labeling
+                  Only used when the MultiNetworkPolicy CRD (multi-networkpolicies.k8s.cni.cncf.io) is installed.
+                properties:
+                  excludeLabelKeys:
+                    description: |-
+                      ExcludeLabelKeys is a list of label keys - resources with any of these labels are excluded
+                      Example: ["service-cert", "osdp-service"] excludes service-cert and dataplane service secrets
+                    items:
+                      type: string
+                    type: array
+                  excludeNames:
+                    description: |-
+                      ExcludeNames is a list of resource names to exclude from backup labeling
+                      Example: ["kube-root-ca.crt", "openshift-service-ca.crt"] for system ConfigMaps
+                    items:
+                      type: string
+                    type: array
+                  includeLabelSelector:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      IncludeLabelSelector allows filtering resources by label selector
+                      Only resources matching this selector will be labeled (in addition to ownerRef check)
+                    type: object
+                  labeling:
+                    description: Labeling controls whether to label this resource
+                      type for backup
+                    enum:
+                    - enabled
+                    - disabled
+                    type: string
+                  restoreOrder:
+                    description: |-
+                      RestoreOrder overrides the default restore order for this resource type.
+                      If empty, the global DefaultRestoreOrder is used.
+                    type: string
+                type: object
               networkAttachmentDefinitions:
                 default:
                   labeling: enabled
                 description: NetworkAttachmentDefinitions configuration for backup
                   labeling
+                properties:
+                  excludeLabelKeys:
+                    description: |-
+                      ExcludeLabelKeys is a list of label keys - resources with any of these labels are excluded
+                      Example: ["service-cert", "osdp-service"] excludes service-cert and dataplane service secrets
+                    items:
+                      type: string
+                    type: array
+                  excludeNames:
+                    description: |-
+                      ExcludeNames is a list of resource names to exclude from backup labeling
+                      Example: ["kube-root-ca.crt", "openshift-service-ca.crt"] for system ConfigMaps
+                    items:
+                      type: string
+                    type: array
+                  includeLabelSelector:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      IncludeLabelSelector allows filtering resources by label selector
+                      Only resources matching this selector will be labeled (in addition to ownerRef check)
+                    type: object
+                  labeling:
+                    description: Labeling controls whether to label this resource
+                      type for backup
+                    enum:
+                    - enabled
+                    - disabled
+                    type: string
+                  restoreOrder:
+                    description: |-
+                      RestoreOrder overrides the default restore order for this resource type.
+                      If empty, the global DefaultRestoreOrder is used.
+                    type: string
+                type: object
+              networkPolicies:
+                default:
+                  labeling: enabled
+                description: |-
+                  NetworkPolicies configuration for backup labeling
+                  Operator default NetworkPolicies have ownerReferences and are skipped.
                 properties:
                   excludeLabelKeys:
                     description: |-
@@ -253,8 +343,16 @@ spec:
                   crs:
                     description: CRs is the number of CR instances labeled for backup
                     type: integer
+                  multiNetworkPolicies:
+                    description: MultiNetworkPolicies is the number of MultiNetworkPolicies
+                      labeled for backup
+                    type: integer
                   networkAttachmentDefinitions:
                     description: NetworkAttachmentDefinitions is the number of NADs
+                      labeled for backup
+                    type: integer
+                  networkPolicies:
+                    description: NetworkPolicies is the number of NetworkPolicies
                       labeled for backup
                     type: integer
                   secrets:
