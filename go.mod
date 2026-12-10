@@ -36,7 +36,7 @@ require (
 	github.com/openstack-k8s-operators/openstack-operator/api v0.0.0-00010101000000-000000000000
 	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261128104256-2d3623331a0e
 	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261128075359-fe292b58a9fe
-	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261201213917-771634f74593
+	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261209142433-675880de926b
 	github.com/openstack-k8s-operators/test-operator/api v0.6.1-0.20261203081111-a80d3136deca
 	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261201103222-72d22993f604
 	github.com/pkg/errors v0.9.1

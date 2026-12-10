@@ -174,8 +174,8 @@ github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261128104256-2d36
 github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261128104256-2d3623331a0e/go.mod h1:6R/NqTmTqKJoDxlb611t0/4w18DZ42CnG4NKS2qfRu8=
 github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261128075359-fe292b58a9fe h1://NXKGVMK7q1f3WuGuLV9q/rJLDS5dZdvos7svuCBH4=
 github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261128075359-fe292b58a9fe/go.mod h1:RaUnA3AfAtsGYnlIRGHH85lJVC2X/6OELXxz1cGytco=
-github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261201213917-771634f74593 h1:66JjYzpcXxFlsdrse1rlPf1c1/jBSg5y3VC6hmbSoLs=
-github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261201213917-771634f74593/go.mod h1:934zZoXD8HllnW+p3lO+qsLEHXxolLVWuFQTPThRM9E=
+github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261209142433-675880de926b h1:pe+ocSKNO/h36L3TgHkH7TK4kExbYcg7JaLlR06fRBg=
+github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261209142433-675880de926b/go.mod h1:rgERotxYhCbW1nnKFuDy0QtbwSeC4JWZaLCSa2E2NYo=
 github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261201103222-72d22993f604 h1:dBWv+YjJyt8o95PQ4bX7lcETdZvqTZ51S9D25iQrChw=
 github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261201103222-72d22993f604/go.mod h1:JePqbRO8yMSPpuRX5YejSHu79r5F5ty30OB/x8G3Flg=
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=

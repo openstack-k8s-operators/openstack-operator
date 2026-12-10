@@ -45,6 +45,7 @@ func ReconcileTelemetry(ctx context.Context, instance *corev1beta1.OpenStackCont
 			return res, err
 		}
 		instance.Status.Conditions.Remove(corev1beta1.OpenStackControlPlaneTelemetryReadyCondition)
+		instance.Status.Conditions.Remove(corev1beta1.OpenStackControlPlaneExposeTelemetryReadyCondition)
 		instance.Status.ContainerImages.AetosImage = nil
 		instance.Status.ContainerImages.CeilometerCentralImage = nil
 		instance.Status.ContainerImages.CeilometerComputeImage = nil
