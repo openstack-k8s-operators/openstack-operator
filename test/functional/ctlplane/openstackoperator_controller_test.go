@@ -57,6 +57,7 @@ import (
 	cyborgv1 "github.com/openstack-k8s-operators/nova-operator/api/cyborg/v1beta1"
 	novav1 "github.com/openstack-k8s-operators/nova-operator/api/nova/v1beta1"
 	placementv1 "github.com/openstack-k8s-operators/nova-operator/api/placement/v1beta1"
+	octaviav1 "github.com/openstack-k8s-operators/octavia-operator/api/v1beta1"
 	clientv1 "github.com/openstack-k8s-operators/openstack-operator/api/client/v1beta1"
 	corev1 "github.com/openstack-k8s-operators/openstack-operator/api/core/v1beta1"
 	ovnv1 "github.com/openstack-k8s-operators/ovn-operator/api/v1beta1"
@@ -1954,6 +1955,104 @@ var _ = Describe("OpenStackOperator controller", func() {
 			}, timeout, interval).Should(Succeed())
 		})
 
+	})
+
+	When("An Octavia OpenStackControlplane instance is created", func() {
+		BeforeEach(func() {
+			spec := GetDefaultOpenStackControlPlaneSpec()
+			spec["tls"] = GetTLSPublicSpec()
+			// Keep the reconcile chain short: only the services Octavia requires
+			// stay enabled. Several services enabled by the default spec requeue
+			// in envtest (their operators do not run) before Octavia is reached.
+			for _, name := range []string{"cinder", "heat", "horizon", "manila", "telemetry"} {
+				spec[name] = map[string]interface{}{"enabled": false}
+			}
+			// Octavia requires Nova, and Nova requires Placement.
+			spec["placement"] = map[string]interface{}{
+				"enabled": true,
+				"template": map[string]interface{}{
+					"apiTimeout": 60,
+				},
+			}
+			spec["nova"] = map[string]interface{}{
+				"enabled": true,
+				"template": map[string]interface{}{
+					"apiTimeout": 60,
+					"cellTemplates": map[string]interface{}{
+						"cell0": map[string]interface{}{},
+					},
+				},
+			}
+			spec["octavia"] = map[string]interface{}{
+				"enabled": true,
+			}
+			DeferCleanup(
+				th.DeleteInstance,
+				CreateOpenStackControlPlane(names.OpenStackControlplaneName, spec),
+			)
+		})
+
+		It("should have Octavia enabled", func() {
+			OSCtlplane := GetOpenStackControlPlane(names.OpenStackControlplaneName)
+			Expect(OSCtlplane.Spec.Octavia.Enabled).Should(BeTrue())
+
+			// octavia exists
+			octavia := &octaviav1.Octavia{}
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, names.OctaviaName, octavia)).Should(Succeed())
+			}, timeout, interval).Should(Succeed())
+		})
+
+		// Simulate the child status the octavia-operator reports. The ready
+		// counts alone make Octavia.IsReady() true, so a stale
+		// observedGeneration must still keep the control plane condition from
+		// reporting ready while a rolling update is in progress.
+		setOctaviaStatus := func(g Gomega, generationObserved bool) {
+			octavia := &octaviav1.Octavia{}
+			g.Expect(k8sClient.Get(ctx, names.OctaviaName, octavia)).Should(Succeed())
+			octavia.Status.ObservedGeneration = octavia.Generation
+			if !generationObserved {
+				octavia.Status.ObservedGeneration = octavia.Generation - 1
+			}
+			octavia.Status.OctaviaAPIReadyCount = 1
+			octavia.Status.OctaviaWorkerReadyCount = 1
+			octavia.Status.OctaviaHousekeepingReadyCount = 1
+			octavia.Status.OctaviaHealthManagerReadyCount = 1
+			octavia.Status.Conditions.MarkTrue(condition.ReadyCondition, condition.ReadyMessage)
+			g.Expect(k8sClient.Status().Update(ctx, octavia)).Should(Succeed())
+		}
+
+		expectOctaviaCondition := func(g Gomega, status k8s_corev1.ConditionStatus) *condition.Condition {
+			OSCtlplane := &corev1.OpenStackControlPlane{}
+			g.Expect(k8sClient.Get(ctx, names.OpenStackControlplaneName, OSCtlplane)).Should(Succeed())
+			cond := OSCtlplane.Status.Conditions.Get(corev1.OpenStackControlPlaneOctaviaReadyCondition)
+			g.Expect(cond).ShouldNot(BeNil())
+			g.Expect(cond.Status).Should(Equal(status))
+			return cond
+		}
+
+		It("should not report Octavia ready while its status is stale", func() {
+			// Healthy child: current generation and ready counts.
+			Eventually(func(g Gomega) {
+				setOctaviaStatus(g, true)
+				expectOctaviaCondition(g, k8s_corev1.ConditionTrue)
+			}, timeout, interval).Should(Succeed())
+
+			// Rolling update window: the child still looks ready, but it has not
+			// observed the generation written by the control plane yet.
+			Eventually(func(g Gomega) {
+				setOctaviaStatus(g, false)
+				cond := expectOctaviaCondition(g, k8s_corev1.ConditionFalse)
+				g.Expect(string(cond.Reason)).Should(Equal(condition.RequestedReason))
+				g.Expect(cond.Message).Should(Equal(corev1.OpenStackControlPlaneOctaviaReadyRunningMessage))
+			}, timeout, interval).Should(Succeed())
+
+			// Child catches up, readiness propagates again.
+			Eventually(func(g Gomega) {
+				setOctaviaStatus(g, true)
+				expectOctaviaCondition(g, k8s_corev1.ConditionTrue)
+			}, timeout, interval).Should(Succeed())
+		})
 	})
 
 	When("A Cinder OpenStackControlplane instance is created", func() {
