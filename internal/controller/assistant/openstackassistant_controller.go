@@ -170,7 +170,7 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	cl := condition.CreateList(
 		condition.UnknownCondition(assistantv1.OpenStackAssistantReadyCondition, condition.InitReason, assistantv1.OpenStackAssistantReadyInitMessage),
-		condition.UnknownCondition(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, condition.InitReason, "Assistant egress policy not configured"),
+		condition.UnknownCondition(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, condition.InitReason, "Assistant network policy not configured"),
 		condition.UnknownCondition(condition.ServiceAccountReadyCondition, condition.InitReason, condition.ServiceAccountReadyInitMessage),
 		condition.UnknownCondition(condition.RoleReadyCondition, condition.InitReason, condition.RoleReadyInitMessage),
 		condition.UnknownCondition(condition.RoleBindingReadyCondition, condition.InitReason, condition.RoleBindingReadyInitMessage),
@@ -211,13 +211,13 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 	if err := r.ensureInitialNetworkPolicy(ctx, instance); err != nil {
 		instance.Status.Conditions.Set(condition.FalseCondition(
 			assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
-			condition.ErrorReason, condition.SeverityWarning, "Cannot establish Assistant egress policy: %s", err))
+			condition.ErrorReason, condition.SeverityWarning, "Cannot establish Assistant network policy: %s", err))
 		return ctrl.Result{}, err
 	}
 
 	egressEnabled := instance.Spec.NetworkPolicy.EgressEnabled()
 	if !egressEnabled {
-		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant egress policy disabled")
+		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant network policy mode: %s", instance.Spec.NetworkPolicy.EffectiveMode())
 	}
 
 	// Dependencies can change without changing the Assistant generation. If
@@ -228,7 +228,7 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 		if !egressEnabled || networkInputsResolved {
 			return
 		}
-		err := r.applyNetworkPolicy(ctx, instance, isolatedEgressSpec(instance))
+		err := r.applyNetworkPolicy(ctx, instance, openstackassistant.IsolatedNetworkPolicySpec(instance))
 		instance.Status.Conditions.Set(condition.FalseCondition(
 			assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
 			condition.RequestedReason, condition.SeverityWarning, "Waiting for Assistant network dependencies"))
@@ -395,13 +395,13 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 	// Apply the complete egress policy before starting or replacing the pod.
 	networkInputsResolved = true
 	if egressEnabled {
-		if err := r.reconcileNetworkPolicy(ctx, instance, spec); err != nil {
+		if err := r.reconcileNetworkPolicy(ctx, instance, resolvedMCPServers); err != nil {
 			instance.Status.Conditions.Set(condition.FalseCondition(
 				assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
 				condition.ErrorReason, condition.SeverityWarning, "Cannot configure Assistant egress: %s", err))
 			return ctrl.Result{}, err
 		}
-		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant egress policy configured")
+		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant network policy mode: %s", instance.Spec.NetworkPolicy.EffectiveMode())
 	}
 
 	podSpecHash, err := util.ObjectHash(spec)
@@ -872,15 +872,8 @@ func (r *OpenStackAssistantReconciler) SetupWithManager(
 		Complete(r)
 }
 
-func isolatedEgressSpec(instance *assistantv1.OpenStackAssistant) networkingv1.NetworkPolicySpec {
-	return networkingv1.NetworkPolicySpec{
-		PodSelector: metav1.LabelSelector{MatchLabels: openstackassistant.AssistantPodLabels(instance)},
-		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
-	}
-}
-
 func (r *OpenStackAssistantReconciler) ensureInitialNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant) error {
-	if !instance.Spec.NetworkPolicy.EgressEnabled() {
+	if instance.Spec.NetworkPolicy.EffectiveMode() == assistantv1.NetworkPolicyDisabled {
 		policy := &networkingv1.NetworkPolicy{}
 		if err := r.Get(ctx, client.ObjectKeyFromObject(instance), policy); err != nil {
 			return client.IgnoreNotFound(err)
@@ -920,21 +913,21 @@ func (r *OpenStackAssistantReconciler) ensureInitialNetworkPolicy(ctx context.Co
 		if !metav1.IsControlledBy(policy, instance) {
 			return fmt.Errorf("NetworkPolicy %s is not owned by this Assistant", instance.Name)
 		}
-		if policy.Annotations[networkGenerationAnnotation] == strconv.FormatInt(instance.Generation, 10) {
+		if instance.Spec.NetworkPolicy.EgressEnabled() && policy.Annotations[networkGenerationAnnotation] == strconv.FormatInt(instance.Generation, 10) {
 			return nil
 		}
 	} else if !k8s_errors.IsNotFound(err) {
 		return err
 	}
 	// Start isolated before resolving new or changed configuration.
-	return r.applyNetworkPolicy(ctx, instance, isolatedEgressSpec(instance))
+	return r.applyNetworkPolicy(ctx, instance, openstackassistant.IsolatedNetworkPolicySpec(instance))
 }
 
-func (r *OpenStackAssistantReconciler) reconcileNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant, podSpec corev1.PodSpec) error {
-	desired, configurationErr := openstackassistant.AssistantNetworkPolicy(ctx, r.Client, instance, podSpec)
+func (r *OpenStackAssistantReconciler) reconcileNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant, resolvedMCPServers map[string]string) error {
+	desired, configurationErr := openstackassistant.AssistantNetworkPolicy(ctx, r.Client, instance, resolvedMCPServers)
 	if configurationErr != nil {
 		// A failed rebuild must not retain destinations removed from the CR.
-		return errors.Join(configurationErr, r.applyNetworkPolicy(ctx, instance, isolatedEgressSpec(instance)))
+		return errors.Join(configurationErr, r.applyNetworkPolicy(ctx, instance, openstackassistant.IsolatedNetworkPolicySpec(instance)))
 	}
 	return r.applyNetworkPolicy(ctx, instance, desired.Spec)
 }

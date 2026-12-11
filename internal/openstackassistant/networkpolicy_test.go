@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	assistantv1 "github.com/openstack-k8s-operators/openstack-operator/api/assistant/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -65,17 +66,18 @@ func testBackendService() *corev1.Service {
 
 func TestAssistantNetworkPolicyDefaults(t *testing.T) {
 	instance := newTestInstance()
+	instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{Mode: assistantv1.NetworkPolicyIngressEgress}
 	instance.UID = types.UID("assistant-one")
 	reader := networkTestClient(t, testBackendService())
-	policy, err := AssistantNetworkPolicy(context.Background(), reader, instance, AssistantPodSpec(instance, "hash", nil))
+	policy, err := AssistantNetworkPolicy(context.Background(), reader, instance, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if policy.Spec.PodSelector.MatchLabels["assistant.openstack.org/uid"] != "assistant-one" {
 		t.Fatal("policy must select this Assistant alone")
 	}
-	if len(policy.Spec.PolicyTypes) != 1 || policy.Spec.PolicyTypes[0] != networkingv1.PolicyTypeEgress || len(policy.Spec.Ingress) != 0 {
-		t.Fatal("policy must restrict egress only")
+	if !reflect.DeepEqual(policy.Spec.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}) || len(policy.Spec.Ingress) != 0 {
+		t.Fatal("policy must isolate ingress and egress")
 	}
 	foundBackend, foundAPI := false, false
 	for _, rule := range policy.Spec.Egress {
@@ -136,56 +138,48 @@ func TestEndpointEgressDoesNotBroadenSelectorlessService(t *testing.T) {
 	}
 }
 
-func TestNetworkPolicyUsesEffectiveEnvironmentAndAdditionalModels(t *testing.T) {
+func TestNetworkPolicyLimitsEndpointSources(t *testing.T) {
 	instance := newTestInstance()
-	instance.Spec.Env = []corev1.EnvVar{
-		{Name: "LIGHTSPEED_URL", Value: "https://192.0.2.20:8443"},
-		{Name: "LIGHTSPEED_ADDITIONAL_MODELS", Value: `[{"name":"other","baseURL":"https://[2001:db8::1]:9443"}]`},
+	instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{Mode: assistantv1.NetworkPolicyEgress}
+	instance.Spec.LightspeedStack.BaseURL = "https://192.0.2.20:8443"
+	instance.Spec.LightspeedStack.AdditionalModels = []assistantv1.ModelRef{{Name: "extra", BaseURL: "https://192.0.2.40:443"}}
+	instance.Spec.MCPServers = []assistantv1.MCPServerRef{
+		{Name: "client", OpenStackClientRef: "openstackclient"},
+		{Name: "extra", URL: "http://192.0.2.41:9100"},
 	}
-	policy, err := AssistantNetworkPolicy(context.Background(), networkTestClient(t), instance,
-		AssistantPodSpec(instance, "hash", map[string]string{"tools": "http://192.0.2.30:8080/mcp"}))
+	instance.Spec.Env = []corev1.EnvVar{
+		{Name: "MCP_SERVER_client", Value: "http://192.0.2.42:8080"},
+		{Name: "LIGHTSPEED_URL", Value: "https://192.0.2.43:443"},
+	}
+	resolved := map[string]string{"client": "http://192.0.2.30:8080/openstack/", "extra": instance.Spec.MCPServers[1].URL}
+	policy, err := AssistantNetworkPolicy(context.Background(), networkTestClient(t), instance, resolved)
 	if err != nil {
 		t.Fatal(err)
 	}
-	addresses := map[string]bool{}
+	peers := map[string]int32{}
 	for _, rule := range policy.Spec.Egress {
 		for _, peer := range rule.To {
 			if peer.IPBlock != nil {
-				addresses[peer.IPBlock.CIDR] = true
+				peers[peer.IPBlock.CIDR] = rule.Ports[0].Port.IntVal
 			}
 		}
 	}
-	for _, cidr := range []string{"192.0.2.20/32", "2001:db8::1/128", "192.0.2.30/32"} {
-		if !addresses[cidr] {
-			t.Errorf("missing configured endpoint %s", cidr)
-		}
-	}
-}
-
-func TestNetworkPolicyValueFromKeepsBaseline(t *testing.T) {
-	instance := newTestInstance()
-	reader := networkTestClient(t)
-	pod := corev1.PodSpec{Containers: []corev1.Container{{Name: "assistant"}}}
-	baseline, err := AssistantNetworkPolicy(context.Background(), reader, instance, pod)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pod.Containers[0].Env = []corev1.EnvVar{{Name: "LIGHTSPEED_URL", ValueFrom: &corev1.EnvVarSource{}}}
-	policy, err := AssistantNetworkPolicy(context.Background(), reader, instance, pod)
-	if err != nil || !reflect.DeepEqual(baseline, policy) {
-		t.Fatalf("valueFrom should leave the baseline intact, got %v, %v", policy, err)
+	want := map[string]int32{"172.30.0.1/32": 443, "192.0.2.10/32": 6443, "192.0.2.20/32": 8443, "192.0.2.30/32": 8080}
+	if !reflect.DeepEqual(peers, want) {
+		t.Fatalf("egress destinations %v, want %v", peers, want)
 	}
 }
 
 func TestNetworkPolicyFollowsServiceChanges(t *testing.T) {
 	instance := newTestInstance()
+	instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{Mode: assistantv1.NetworkPolicyIngressEgress}
 	service := testBackendService()
 	reader := networkTestClient(t, service)
 	service.Spec.Selector = map[string]string{"app": "replacement"}
 	if err := reader.Update(context.Background(), service); err != nil {
 		t.Fatal(err)
 	}
-	policy, err := AssistantNetworkPolicy(context.Background(), reader, instance, AssistantPodSpec(instance, "hash", nil))
+	policy, err := AssistantNetworkPolicy(context.Background(), reader, instance, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,8 +221,9 @@ func TestNetworkPolicyFollowsAPIEndpointSliceChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	instance := newTestInstance()
-	instance.Spec.Env = []corev1.EnvVar{{Name: "LIGHTSPEED_URL", Value: "https://192.0.2.20"}}
-	policy, err := AssistantNetworkPolicy(context.Background(), reader, instance, AssistantPodSpec(instance, "hash", nil))
+	instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{Mode: assistantv1.NetworkPolicyIngressEgress}
+	instance.Spec.LightspeedStack.BaseURL = "https://192.0.2.20"
+	policy, err := AssistantNetworkPolicy(context.Background(), reader, instance, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +245,7 @@ func TestNetworkPolicyFollowsAPIEndpointSliceChanges(t *testing.T) {
 	if err := reader.Update(context.Background(), slice); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AssistantNetworkPolicy(context.Background(), reader, instance, AssistantPodSpec(instance, "hash", nil)); err == nil {
+	if _, err := AssistantNetworkPolicy(context.Background(), reader, instance, nil); err == nil {
 		t.Fatal("missing ready API backend must be reported")
 	}
 }

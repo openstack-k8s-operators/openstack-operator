@@ -15,6 +15,7 @@ package assistant_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	assistantv1 "github.com/openstack-k8s-operators/openstack-operator/api/assistant/v1beta1"
@@ -91,7 +92,6 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		Spec: assistantv1.OpenStackAssistantSpec{
 			ContainerImage:  "example.test/assistant:test",
 			LightspeedStack: assistantv1.LightspeedStackSpec{BaseURL: "https://192.0.2.20:8443", Model: "test"},
-			Env:             []corev1.EnvVar{{Name: "OPENSTACK_GOOSE_SHELL_PERMISSION", Value: "never_allow"}},
 			ExtraConfig:     []assistantv1.ConfigMount{{Name: configMap.Name, MountPath: "/etc/test-config"}},
 		},
 	}
@@ -117,7 +117,7 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 	}
 	policy := &networkingv1.NetworkPolicy{}
 	if err := k8sClient.Get(ctx, key, policy); !apierrors.IsNotFound(err) {
-		t.Fatalf("standalone Assistant should start without a managed policy, got %v", err)
+		t.Fatalf("legacy Assistant without an admission-defaulted mode should have no policy, got %v", err)
 	}
 	setMode := func(mode string) {
 		t.Helper()
@@ -130,9 +130,22 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		}
 		reconcile()
 	}
-	setMode("Egress")
-	if err := k8sClient.Get(ctx, key, policy); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		mode       string
+		directions []networkingv1.PolicyType
+		egress     bool
+	}{
+		{"Egress", []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}, true},
+		{"Ingress", []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, false},
+		{"IngressEgress", []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}, true},
+	} {
+		setMode(tc.mode)
+		if err := k8sClient.Get(ctx, key, policy); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(policy.Spec.PolicyTypes, tc.directions) || len(policy.Spec.Ingress) != 0 || (len(policy.Spec.Egress) > 0) != tc.egress {
+			t.Fatalf("unexpected policy for %s: %#v", tc.mode, policy.Spec)
+		}
 	}
 	if err := k8sClient.Get(ctx, key, instance); err != nil {
 		t.Fatal(err)
@@ -145,6 +158,7 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 	}
 
 	// Reconciliation must remove a manually injected unrestricted rule.
+	policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{}}
 	policy.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{{}}
 	if err := k8sClient.Update(ctx, policy); err != nil {
 		t.Fatal(err)
@@ -152,6 +166,9 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 	reconcile()
 	if err := k8sClient.Get(ctx, key, policy); err != nil {
 		t.Fatal(err)
+	}
+	if len(policy.Spec.Ingress) != 0 {
+		t.Fatal("reconciliation retained an unrestricted ingress rule")
 	}
 	for _, rule := range policy.Spec.Egress {
 		if len(rule.To) == 0 || len(rule.Ports) == 0 {
@@ -191,8 +208,7 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		t.Fatal("network policy changes should not replace the Assistant pod")
 	}
 
-	// Simulate a pod recreation and verify that both the declared tool setting
-	// and egress selector survive. The image tests cover persisted HOME state.
+	// The policy must continue to select the replacement pod.
 	previousUID := pod.UID
 	if err := k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0)); err != nil {
 		t.Fatal(err)
@@ -204,14 +220,8 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 	if pod.UID == previousUID {
 		t.Fatal("expected a replacement pod")
 	}
-	found := false
-	for _, env := range pod.Spec.Containers[0].Env {
-		if env.Name == "OPENSTACK_GOOSE_SHELL_PERMISSION" && env.Value == "never_allow" {
-			found = true
-		}
-	}
-	if !found || pod.Labels["assistant.openstack.org/uid"] != string(instance.UID) {
-		t.Fatal("deployment-managed controls were not preserved")
+	if pod.Labels["assistant.openstack.org/uid"] != string(instance.UID) {
+		t.Fatal("replacement pod is missing the network policy selector label")
 	}
 
 	// Losing an input does not increment the Assistant's generation. An early

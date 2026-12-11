@@ -315,16 +315,19 @@ spec:
                 x-kubernetes-list-type: map
               networkPolicy:
                 description: |-
-                  NetworkPolicy controls the Assistant's baseline egress policy. Administrators
+                  NetworkPolicy controls the Assistant's baseline network policy. Administrators
                   can allow additional destinations with separate Kubernetes NetworkPolicies.
                 properties:
                   mode:
                     description: |-
-                      Mode enables egress isolation or disables the operator-owned policy.
-                      A standalone Assistant with no mode specified has no managed policy.
+                      Mode selects which directions to isolate. New Assistants default to IngressEgress.
+                      The baseline grants no ingress. Egress permits DNS, the cluster API,
+                      the primary Lightspeed endpoint and MCP endpoints discovered from OpenStackClient.
                     enum:
                     - Disabled
+                    - Ingress
                     - Egress
+                    - IngressEgress
                     type: string
                 type: object
               nodeSelector:
