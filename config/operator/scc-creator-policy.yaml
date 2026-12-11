@@ -1,0 +1,37 @@
+# Several service operators mint a Role granting use of the privileged SCC in
+# the namespace of the CR they reconcile, and the others act on user supplied
+# fields with their own privileges. Only allow creating those CRs to the
+# operators themselves and to users who may use the privileged SCC anyway,
+# otherwise creating a CR is a way to get privileged pods.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: openstack-privileged-scc-creators
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [core.openstack.org]
+      apiVersions: ['*']
+      operations: [CREATE]
+      resources: [openstackcontrolplanes]
+    - apiGroups: [barbican.openstack.org, cinder.openstack.org, designate.openstack.org, glance.openstack.org, heat.openstack.org, horizon.openstack.org, network.openstack.org, remediation.openstack.org, ironic.openstack.org, keystone.openstack.org, manila.openstack.org, neutron.openstack.org, nova.openstack.org, octavia.openstack.org, baremetal.openstack.org, ovn.openstack.org, placement.openstack.org, swift.openstack.org, telemetry.openstack.org, test.openstack.org, watcher.openstack.org]
+      apiVersions: ['*']
+      operations: [CREATE]
+      resources: ['*']
+  validations:
+  - expression: >-
+      request.userInfo.username.startsWith('system:serviceaccount:{{ .OperatorNamespace }}:') ||
+      authorizer.group('security.openshift.io').resource('securitycontextconstraints')
+        .namespace(object.metadata.namespace).name('privileged').check('use').allowed()
+    message: >-
+      creating this resource is only allowed for users that may use the
+      privileged SecurityContextConstraint in the namespace
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openstack-privileged-scc-creators
+spec:
+  policyName: openstack-privileged-scc-creators
+  validationActions: [Deny]
