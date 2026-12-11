@@ -23,15 +23,7 @@ spec:
   mcpServers:
     - name: openstack
       openstackClientRef: openstackclient
-  # The Goose image defaults to approval mode and Ask Before for shell calls.
-  # Keep other Developer tools but deny shell calls with:
-  # env:
-  #   - name: OPENSTACK_GOOSE_SHELL_PERMISSION
-  #     value: never_allow
-  # Or remove the entire Developer extension with:
-  #   - name: OPENSTACK_GOOSE_DEVELOPER_ENABLED
-  #     value: "false"
-  # Opt into the operator-managed baseline. Allow extra destinations with
+  # New Assistants default to ingress and egress isolation. Allow extra destinations with
   # separate NetworkPolicy objects selecting this Assistant.
   networkPolicy:
-    mode: Egress
+    mode: IngressEgress

@@ -23,7 +23,7 @@ const (
 	// OpenStackAssistantReadyCondition Status=True condition which indicates if OpenStackAssistant is configured and operational
 	OpenStackAssistantReadyCondition condition.Type = "OpenStackAssistantReady"
 
-	// OpenStackAssistantNetworkPolicyReadyCondition reports egress reconciliation.
+	// OpenStackAssistantNetworkPolicyReadyCondition reports network policy reconciliation.
 	OpenStackAssistantNetworkPolicyReadyCondition condition.Type = "NetworkPolicyReady"
 )
 

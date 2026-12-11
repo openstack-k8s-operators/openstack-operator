@@ -14,18 +14,20 @@ package openstackassistant
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/openstack-k8s-operators/lib-common/modules/common"
+	"github.com/openstack-k8s-operators/lib-common/modules/common/clusterdns"
 	assistantv1 "github.com/openstack-k8s-operators/openstack-operator/api/assistant/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -42,25 +44,59 @@ func AssistantPodLabels(instance *assistantv1.OpenStackAssistant) map[string]str
 	}
 }
 
-// AssistantNetworkPolicy permits only declared connections. Service selectors
-// follow backend pod replacements without resolving DNS to a transient address.
-// Env overrides are read from the effective pod spec, just as the image sees them.
-func AssistantNetworkPolicy(ctx context.Context, reader client.Reader, instance *assistantv1.OpenStackAssistant, podSpec corev1.PodSpec) (*networkingv1.NetworkPolicy, error) {
+// IsolatedNetworkPolicySpec denies new connections in each selected direction.
+func IsolatedNetworkPolicySpec(instance *assistantv1.OpenStackAssistant) networkingv1.NetworkPolicySpec {
+	spec := networkingv1.NetworkPolicySpec{
+		PodSelector: metav1.LabelSelector{MatchLabels: AssistantPodLabels(instance)},
+	}
+	mode := instance.Spec.NetworkPolicy.EffectiveMode()
+	if mode == assistantv1.NetworkPolicyIngress || mode == assistantv1.NetworkPolicyIngressEgress {
+		spec.PolicyTypes = append(spec.PolicyTypes, networkingv1.PolicyTypeIngress)
+	}
+	if instance.Spec.NetworkPolicy.EgressEnabled() {
+		spec.PolicyTypes = append(spec.PolicyTypes, networkingv1.PolicyTypeEgress)
+	}
+	return spec
+}
+
+// ClusterDNSDomain reads the DNS search domains that kubelet sets on the operator pod.
+// If no cluster search domains are available, use the shared OpenShift default.
+func ClusterDNSDomain(resolvConfPath string) string {
+	domain := clusterdns.GetDNSClusterDomain()
+	config, err := os.ReadFile(resolvConfPath)
+	if err != nil {
+		return domain
+	}
+	for line := range strings.SplitSeq(string(config), "\n") {
+		fields := strings.Fields(strings.ToLower(line))
+		if len(fields) == 0 || (fields[0] != "search" && fields[0] != "domain") {
+			continue
+		}
+		// Only the last search/domain directive applies. In ClusterFirst pods
+		// kubelet puts <namespace>.svc.<domain> and svc.<domain> first.
+		domain = clusterdns.GetDNSClusterDomain()
+		if fields[0] == "search" && len(fields) >= 3 {
+			_, suffix, _ := strings.Cut(strings.TrimSuffix(fields[1], "."), ".")
+			serviceSearch := strings.TrimSuffix(fields[2], ".")
+			if candidate, ok := strings.CutPrefix(serviceSearch, "svc."); ok && candidate != "" && serviceSearch == suffix {
+				domain = candidate
+			}
+		}
+	}
+	return domain
+}
+
+// AssistantNetworkPolicy builds the baseline from the primary Lightspeed URL and
+// resolved OpenStackClient references. Additional tools need administrator rules.
+func AssistantNetworkPolicy(ctx context.Context, reader client.Reader, instance *assistantv1.OpenStackAssistant, resolvedMCPServers map[string]string, clusterDomain string) (*networkingv1.NetworkPolicy, error) {
 	policy := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace},
-		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: AssistantPodLabels(instance)},
-			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
-			Egress:      []networkingv1.NetworkPolicyEgressRule{dnsEgress()},
-		},
+		Spec:       IsolatedNetworkPolicySpec(instance),
 	}
-	appendEndpoint := func(endpoint string) error {
-		rules, err := endpointEgress(ctx, reader, instance.Namespace, endpoint)
-		if err == nil {
-			policy.Spec.Egress = append(policy.Spec.Egress, rules...)
-		}
-		return err
+	if !instance.Spec.NetworkPolicy.EgressEnabled() {
+		return policy, nil
 	}
+	policy.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{dnsEgress()}
 
 	// oc uses the in-cluster API Service. Include both its virtual address and
 	// backend addresses because Service DNAT ordering varies between CNIs.
@@ -100,41 +136,23 @@ func AssistantNetworkPolicy(ctx context.Context, reader client.Reader, instance 
 		return nil, fmt.Errorf("kubernetes API EndpointSlices have no ready TCP backend")
 	}
 
-	if len(podSpec.Containers) == 0 {
-		return nil, fmt.Errorf("assistant pod has no container")
+	endpoints := []string{instance.Spec.LightspeedStack.BaseURL}
+	for _, mcp := range instance.Spec.MCPServers {
+		if mcp.OpenStackClientRef != "" {
+			endpoints = append(endpoints, resolvedMCPServers[mcp.Name])
+		}
 	}
 	seen := map[string]bool{}
-	for _, env := range podSpec.Containers[0].Env {
-		if env.Name != "LIGHTSPEED_URL" && env.Name != "LIGHTSPEED_ADDITIONAL_MODELS" && !strings.HasPrefix(env.Name, "MCP_SERVER_") {
+	for _, endpoint := range endpoints {
+		if seen[endpoint] {
 			continue
 		}
-		if env.ValueFrom != nil {
-			// ConfigMap and Secret values can change independently. The
-			// administrator supplies any corresponding destination rules.
-			continue
+		seen[endpoint] = true
+		rules, err := endpointEgress(ctx, reader, instance.Namespace, endpoint, clusterDomain)
+		if err != nil {
+			return nil, err
 		}
-		endpoints := []string{env.Value}
-		if env.Name == "LIGHTSPEED_ADDITIONAL_MODELS" {
-			var models []assistantv1.ModelRef
-			if err := json.Unmarshal([]byte(env.Value), &models); err != nil {
-				return nil, fmt.Errorf("invalid LIGHTSPEED_ADDITIONAL_MODELS JSON")
-			}
-			endpoints = nil
-			for _, model := range models {
-				if model.BaseURL != "" {
-					endpoints = append(endpoints, model.BaseURL)
-				}
-			}
-		}
-		for _, endpoint := range endpoints {
-			if seen[endpoint] {
-				continue
-			}
-			seen[endpoint] = true
-			if err := appendEndpoint(endpoint); err != nil {
-				return nil, fmt.Errorf("%s egress: %w", env.Name, err)
-			}
-		}
+		policy.Spec.Egress = append(policy.Spec.Egress, rules...)
 	}
 	return policy, nil
 }
@@ -160,7 +178,7 @@ func dnsEgress() networkingv1.NetworkPolicyEgressRule {
 	}
 }
 
-func endpointEgress(ctx context.Context, reader client.Reader, namespace, endpoint string) ([]networkingv1.NetworkPolicyEgressRule, error) {
+func endpointEgress(ctx context.Context, reader client.Reader, namespace, endpoint, clusterDomain string) ([]networkingv1.NetworkPolicyEgressRule, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return nil, fmt.Errorf("expected an HTTP(S) endpoint without user information")
@@ -179,16 +197,22 @@ func endpointEgress(ctx context.Context, reader client.Reader, namespace, endpoi
 	if net.ParseIP(host) != nil {
 		return []networkingv1.NetworkPolicyEgressRule{ipEgress(host, int32(port), corev1.ProtocolTCP)}, nil
 	}
-	parts := strings.Split(host, ".")
-	serviceName := parts[0]
-	if len(parts) >= 3 && parts[2] == "svc" {
-		namespace = parts[1]
-	} else if len(parts) != 1 {
-		// External DNS names cannot be represented by a Kubernetes NetworkPolicy.
+	parts := strings.SplitN(host, ".", 3)
+	qualified := len(parts) == 3 && parts[2] == "svc."+clusterDomain
+	if !qualified && (strings.HasSuffix(u.Hostname(), ".") || (len(parts) == 3 && parts[2] != "svc")) {
+		// Absolute or dotted external names need an administrator-managed policy.
 		return nil, nil
+	}
+	serviceName := parts[0]
+	if len(parts) > 1 {
+		namespace = parts[1]
 	}
 	service := &corev1.Service{}
 	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: serviceName}, service); err != nil {
+		// A two-label hostname may be either <service>.<namespace> or external DNS.
+		if len(parts) == 2 && apierrors.IsNotFound(err) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("discover Service %s/%s: %w", namespace, serviceName, err)
 	}
 	if service.Spec.Type == corev1.ServiceTypeExternalName || len(service.Spec.Selector) == 0 {

@@ -19,8 +19,10 @@ package v1beta1
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
+	admissionv1 "k8s.io/api/admission/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -48,7 +50,7 @@ type OpenStackAssistantCustomDefaulter struct{}
 var _ webhook.CustomDefaulter = &OpenStackAssistantCustomDefaulter{}
 
 // Default implements webhook.CustomDefaulter
-func (d *OpenStackAssistantCustomDefaulter) Default(_ context.Context, obj runtime.Object) error {
+func (d *OpenStackAssistantCustomDefaulter) Default(ctx context.Context, obj runtime.Object) error {
 	openstackassistant, ok := obj.(*assistantv1beta1.OpenStackAssistant)
 	if !ok {
 		return fmt.Errorf("expected an OpenStackAssistant object but got %T", obj)
@@ -56,6 +58,25 @@ func (d *OpenStackAssistantCustomDefaulter) Default(_ context.Context, obj runti
 	openstackassistantlog.Info("Defaulting for OpenStackAssistant", "name", openstackassistant.GetName())
 
 	openstackassistant.Default()
+	if policy := openstackassistant.Spec.NetworkPolicy; policy != nil && policy.Mode != "" {
+		return nil
+	}
+
+	req, err := admission.RequestFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	mode := assistantv1beta1.NetworkPolicyIngressEgress
+	if req.Operation == admissionv1.Update {
+		// A replacement manifest may omit the field. Preserve the previous
+		// mode, including Disabled for objects created before policies existed.
+		var old assistantv1beta1.OpenStackAssistant
+		if err := json.Unmarshal(req.OldObject.Raw, &old); err != nil {
+			return fmt.Errorf("read previous Assistant network policy mode: %w", err)
+		}
+		mode = old.Spec.NetworkPolicy.EffectiveMode()
+	}
+	openstackassistant.Spec.NetworkPolicy = &assistantv1beta1.AssistantNetworkPolicySpec{Mode: mode}
 
 	return nil
 }
