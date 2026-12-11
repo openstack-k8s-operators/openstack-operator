@@ -47,6 +47,18 @@ spec:
           spec:
             description: OpenStackSpec defines the desired state of OpenStack
             properties:
+              crCreationPolicy:
+                default: enforce
+                description: |-
+                  CRCreationPolicy - mode of the admission policy that restricts who may create or change
+                  the spec of the CRs of the openstack-k8s-operators API groups. "enforce" rejects requests
+                  of untrusted requesters, "warn" lets them through but returns a warning and records an
+                  audit annotation, "off" removes the policy and its binding.
+                enum:
+                - "off"
+                - warn
+                - enforce
+                type: string
               operatorOverrides:
                 description: OperatorOverrides - list of OperatorSpec which allows
                   to customize operator deployments

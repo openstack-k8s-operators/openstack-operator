@@ -50,11 +50,18 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	uns "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	utilerrors "k8s.io/apimachinery/pkg/util/errors"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // OpenStackReconciler reconciles a OpenStack object
@@ -62,6 +69,10 @@ type OpenStackReconciler struct {
 	client.Client
 	Scheme  *runtime.Scheme
 	Kclient kubernetes.Interface
+	// OperatorNamespace is the namespace the init controller runs in. Only the
+	// OpenStack CR in this namespace is reconciled. If empty (unknown), the
+	// singleton check compares namespace and name of the oldest instance.
+	OperatorNamespace string
 }
 
 // GetLogger returns a logger object with a prefix of "controller.name" and additional controller context fields
@@ -114,6 +125,7 @@ func SetupEnv() {
 //+kubebuilder:rbac:groups=operator.openstack.org,resources=openstacks/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=operator.openstack.org,resources=openstacks/finalizers,verbs=update
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=mutatingwebhookconfigurations;validatingwebhookconfigurations,verbs=get;list;watch;create;update;delete;deletecollection
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;delete
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete;
@@ -167,6 +179,29 @@ func (r *OpenStackReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{}, err
 	}
 
+	// An OpenStack CR outside the operator namespace is never reconciled: it must not
+	// persist state or select the crCreationPolicy mode. Delete it, dropping our finalizer
+	// first so an instance created before this check does not stay Terminating.
+	// This runs before the status patch is deferred, so nothing is patched on it.
+	if r.OperatorNamespace != "" && instance.Namespace != r.OperatorNamespace {
+		Log.Info("Deleting OpenStack.operator.openstack.org outside the operator namespace",
+			"namespace", instance.Namespace, "operatorNamespace", r.OperatorNamespace)
+		// this skips reconcileDelete: remove the webhooks that point at this namespace first
+		if err := r.deleteWebhookConfigurationsFor(ctx, instance.Namespace); err != nil {
+			return ctrl.Result{}, err
+		}
+		base := instance.DeepCopy()
+		if controllerutil.RemoveFinalizer(instance, openstackHelper.GetFinalizer()) {
+			if err := r.Patch(ctx, instance, client.MergeFrom(base)); err != nil && !apierrors.IsNotFound(err) {
+				return ctrl.Result{}, err
+			}
+		}
+		if err := r.Delete(ctx, instance); err != nil && !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, nil
+	}
+
 	isNewInstance := instance.Status.Conditions == nil
 	if isNewInstance {
 		instance.Status.Conditions = condition.Conditions{}
@@ -184,7 +219,7 @@ func (r *OpenStackReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			panic(r)
 		}
 		// update the Ready condition based on the sub conditions
-		if instance.Status.Conditions.AllSubConditionIsTrue() {
+		if allSubConditionsTrue(instance.Status.Conditions) {
 			instance.Status.Conditions.MarkTrue(
 				condition.ReadyCondition, condition.ReadyMessage)
 		} else {
@@ -209,6 +244,7 @@ func (r *OpenStackReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	cl := condition.CreateList(
 		condition.UnknownCondition(operatorv1beta1.OpenStackOperatorReadyCondition, condition.InitReason, string(operatorv1beta1.OpenStackOperatorReadyInitMessage)),
 		condition.UnknownCondition(operatorv1beta1.OpenStackOperatorDeploymentsReadyCondition, condition.InitReason, string(operatorv1beta1.OpenStackOperatorDeploymentsReadyInitMessage)),
+		condition.UnknownCondition(operatorv1beta1.CRCreationPolicyReadyCondition, condition.InitReason, operatorv1beta1.CRCreationPolicyReadyInitMessage),
 	)
 	instance.Status.Conditions.Init(&cl)
 	instance.Status.ObservedGeneration = instance.Generation
@@ -225,15 +261,27 @@ func (r *OpenStackReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{}, err
 	}
 
-	// We only want one instance of OpenStack. Ignore anything after that.
-	if len(instanceList.Items) > 0 {
-		if len(instanceList.Items) > 1 {
-			sort.Slice(instanceList.Items, func(i, j int) bool {
-				return instanceList.Items[j].CreationTimestamp.After(instanceList.Items[i].CreationTimestamp.Time)
+	// We only want one instance of OpenStack. Ignore anything after that. With a known operator
+	// namespace only its instances take part: an older foreign instance must not make the
+	// authoritative one delete itself (the foreign instance is deleted by its own reconcile).
+	candidates := instanceList.Items
+	if r.OperatorNamespace != "" {
+		candidates = slices.DeleteFunc(candidates, func(o operatorv1beta1.OpenStack) bool {
+			return o.Namespace != r.OperatorNamespace
+		})
+	}
+	if len(candidates) > 0 {
+		if len(candidates) > 1 {
+			sort.Slice(candidates, func(i, j int) bool {
+				return candidates[j].CreationTimestamp.After(candidates[i].CreationTimestamp.Time)
 			})
 		}
-		if instanceList.Items[0].Name != req.Name {
+		if candidates[0].Name != req.Name || candidates[0].Namespace != req.Namespace {
 			Log.Info("Ignoring OpenStack.operator.openstack.org because one already exists and does not match existing name")
+			// This branch returns before reconcileDelete on every reconcile, so drop our finalizer
+			// (the deferred status patch applies it) or a rejected instance that has it stays
+			// Terminating. The active instance and its webhooks are not touched.
+			controllerutil.RemoveFinalizer(instance, openstackHelper.GetFinalizer())
 			err = r.Delete(ctx, instance, &client.DeleteOptions{})
 			if err != nil {
 				instance.Status.Conditions.Set(condition.FalseCondition(
@@ -250,6 +298,11 @@ func (r *OpenStackReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	if !instance.DeletionTimestamp.IsZero() {
 		return r.reconcileDelete(ctx, instance, openstackHelper)
+	}
+
+	// mode off is the break-glass: remove the policy before any step below can fail and return
+	if instance.Spec.CRCreationPolicy == operatorv1beta1.CRCreationPolicyOff {
+		r.setCRCreationPolicyOff(ctx, instance)
 	}
 
 	// cleanup obsolete resources here (remove old CSVs, etc)
@@ -501,6 +554,11 @@ func (r *OpenStackReconciler) reconcileDelete(ctx context.Context, instance *ope
 	Log := r.GetLogger(ctx)
 	Log.Info("Reconciling OpenStack initialization resource delete")
 
+	// the policy and its binding are cluster scoped and would outlive the CR
+	if err := r.deleteCRCreationPolicyObjects(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// validating webhook cleanup
 	valWebhooks, err := r.Kclient.AdmissionregistrationV1().ValidatingWebhookConfigurations().List(ctx, metav1.ListOptions{
 		LabelSelector: "openstack.openstack.org/managed=true",
@@ -536,6 +594,58 @@ func (r *OpenStackReconciler) reconcileDelete(ctx context.Context, instance *ope
 	controllerutil.RemoveFinalizer(instance, helper.GetFinalizer())
 
 	return ctrl.Result{}, nil
+}
+
+// deleteWebhookConfigurationsFor deletes the managed cluster scoped webhook configurations that
+// point at services of namespace. Deleting an OpenStack CR outside the operator namespace skips
+// reconcileDelete, so without this the configurations outlive their Services and, with
+// failurePolicy Fail, break admission for the matching resources cluster wide.
+func (r *OpenStackReconciler) deleteWebhookConfigurationsFor(ctx context.Context, namespace string) error {
+	sel := metav1.ListOptions{LabelSelector: "openstack.openstack.org/managed=true"}
+
+	valWebhooks, err := r.Kclient.AdmissionregistrationV1().ValidatingWebhookConfigurations().List(ctx, sel)
+	if err != nil {
+		return errors.Wrap(err, "failed listing validating webhook configurations")
+	}
+	for _, w := range valWebhooks.Items {
+		points := slices.ContainsFunc(w.Webhooks, func(wh admissionv1.ValidatingWebhook) bool {
+			return wh.ClientConfig.Service != nil && wh.ClientConfig.Service.Namespace == namespace
+		})
+		if !points {
+			continue
+		}
+		// the resourceVersion precondition keeps a concurrent retarget to the authoritative
+		// namespace from being deleted here; a conflict is returned and retried
+		if err := r.Kclient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(ctx, w.Name, deletePreconditions(w.ResourceVersion)); err != nil && !apierrors.IsNotFound(err) {
+			return errors.Wrapf(err, "failed to delete validating webhook configuration %s", w.Name)
+		}
+	}
+
+	mutWebhooks, err := r.Kclient.AdmissionregistrationV1().MutatingWebhookConfigurations().List(ctx, sel)
+	if err != nil {
+		return errors.Wrap(err, "failed listing mutating webhook configurations")
+	}
+	for _, w := range mutWebhooks.Items {
+		points := slices.ContainsFunc(w.Webhooks, func(wh admissionv1.MutatingWebhook) bool {
+			return wh.ClientConfig.Service != nil && wh.ClientConfig.Service.Namespace == namespace
+		})
+		if !points {
+			continue
+		}
+		if err := r.Kclient.AdmissionregistrationV1().MutatingWebhookConfigurations().Delete(ctx, w.Name, deletePreconditions(w.ResourceVersion)); err != nil && !apierrors.IsNotFound(err) {
+			return errors.Wrapf(err, "failed to delete mutating webhook configuration %s", w.Name)
+		}
+	}
+	return nil
+}
+
+// deletePreconditions returns a delete that only succeeds if the object did not change since it
+// was listed; an empty resourceVersion (fake clients) adds no precondition.
+func deletePreconditions(resourceVersion string) metav1.DeleteOptions {
+	if resourceVersion == "" {
+		return metav1.DeleteOptions{}
+	}
+	return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{ResourceVersion: ptr.To(resourceVersion)}}
 }
 
 // countDeployments -
@@ -691,6 +801,13 @@ func (r *OpenStackReconciler) checkServiceEndpoints(ctx context.Context, instanc
 
 func (r *OpenStackReconciler) applyManifests(ctx context.Context, instance *operatorv1beta1.OpenStack) error {
 	Log := r.GetLogger(ctx)
+	// no stale value if applyCRDs/applyServices fail before applyOperator evaluates the policy
+	setCRCreationPolicyNotEvaluated(instance)
+	// mode off is the break-glass: remove the policy and binding before the CRD and service
+	// applies, which may fail and return first. applyOperator removes them again when reached.
+	if instance.Spec.CRCreationPolicy == operatorv1beta1.CRCreationPolicyOff {
+		r.setCRCreationPolicyOff(ctx, instance)
+	}
 	// only apply CRDs and services once per each containerImage change
 	if !containerImageMatch(instance) {
 		if err := r.applyCRDs(ctx, instance); err != nil {
@@ -715,13 +832,15 @@ func (r *OpenStackReconciler) applyManifests(ctx context.Context, instance *oper
 
 func (r *OpenStackReconciler) applyCRDs(ctx context.Context, instance *operatorv1beta1.OpenStack) error {
 	data := bindata.MakeRenderData()
-	return r.renderAndApply(ctx, instance, data, "crds", false)
+	_, err := r.renderAndApply(ctx, instance, data, "crds", false)
+	return err
 }
 
 func (r *OpenStackReconciler) applyServices(ctx context.Context, instance *operatorv1beta1.OpenStack) error {
 	data := bindata.MakeRenderData()
 	data.Data["OperatorNamespace"] = instance.Namespace
-	return r.renderAndApply(ctx, instance, data, "services", true)
+	_, err := r.renderAndApply(ctx, instance, data, "services", true)
+	return err
 }
 
 func (r *OpenStackReconciler) applyOperator(ctx context.Context, instance *operatorv1beta1.OpenStack) error {
@@ -997,7 +1116,154 @@ func (r *OpenStackReconciler) applyOperator(ctx context.Context, instance *opera
 	// service operators
 	data.Data["ServiceOperators"] = serviceOperators // -> service operator images managers.yaml
 
-	return r.renderAndApply(ctx, instance, data, "operator", true)
+	// CR creation policy (bindata/operator/cr-creation-policy.yaml)
+	data.Data["CRCreationPolicy"] = instance.Spec.CRCreationPolicy
+	data.Data["CRCreationPolicyActions"] = crCreationPolicyActions(instance.Spec.CRCreationPolicy)
+
+	skipped, err := r.renderAndApply(ctx, instance, data, "operator", true)
+	setCRCreationPolicyCondition(instance, skipped, err)
+	return err
+}
+
+// allSubConditionsTrue ignores CRCreationPolicyReady unless the policy failed to apply: a skipped
+// policy (no VAP API) must not make a healthy operator not Ready, but a real apply error must.
+func allSubConditionsTrue(c condition.Conditions) bool {
+	c = c.DeepCopy()
+	if cond := c.Get(operatorv1beta1.CRCreationPolicyReadyCondition); cond == nil || cond.Reason != condition.ErrorReason {
+		c.Remove(operatorv1beta1.CRCreationPolicyReadyCondition)
+	}
+	return c.AllSubConditionIsTrue()
+}
+
+// setCRCreationPolicyCondition reports the effective mode and whether the policy was applied.
+func setCRCreationPolicyCondition(instance *operatorv1beta1.OpenStack, skipped bool, err error) {
+	mode := instance.Spec.CRCreationPolicy
+	if mode == "" {
+		mode = operatorv1beta1.CRCreationPolicyEnforce
+	}
+	var policyErr *policyApplyError
+	switch {
+	case err != nil && !errors.As(err, &policyErr):
+		if mode == operatorv1beta1.CRCreationPolicyOff {
+			// the policy objects are removed first in the render, so an ordinary failure means
+			// the break-glass is done; keep it visible instead of resetting to Unknown
+			instance.Status.Conditions.MarkTrue(operatorv1beta1.CRCreationPolicyReadyCondition,
+				operatorv1beta1.CRCreationPolicyOffMessage)
+		} else {
+			// another manifest failed: the policy was not evaluated (or applied before), keep Unknown
+			setCRCreationPolicyNotEvaluated(instance)
+		}
+	case err != nil:
+		// the error of ApplyObject dumps the whole object, keep the condition short
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			operatorv1beta1.CRCreationPolicyReadyCondition, condition.ErrorReason, condition.SeverityError,
+			operatorv1beta1.CRCreationPolicyErrorMessage, mode, truncate(err.Error(), crCreationPolicyMaxErrLen)))
+	case mode == operatorv1beta1.CRCreationPolicyOff:
+		instance.Status.Conditions.MarkTrue(operatorv1beta1.CRCreationPolicyReadyCondition,
+			operatorv1beta1.CRCreationPolicyOffMessage)
+	case skipped:
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			operatorv1beta1.CRCreationPolicyReadyCondition, operatorv1beta1.CRCreationPolicySkippedReason, condition.SeverityInfo,
+			operatorv1beta1.CRCreationPolicySkippedMessage, mode))
+	default:
+		instance.Status.Conditions.MarkTrue(operatorv1beta1.CRCreationPolicyReadyCondition,
+			operatorv1beta1.CRCreationPolicyAppliedMessage, mode)
+	}
+}
+
+func setCRCreationPolicyNotEvaluated(instance *operatorv1beta1.OpenStack) {
+	instance.Status.Conditions.Set(condition.UnknownCondition(
+		operatorv1beta1.CRCreationPolicyReadyCondition, condition.InitReason, operatorv1beta1.CRCreationPolicyNotEvaluatedMessage))
+}
+
+// setCRCreationPolicyOff removes the policy and its binding and reports the result. Mode off is
+// the break-glass and must not depend on unrelated reconcile steps.
+func (r *OpenStackReconciler) setCRCreationPolicyOff(ctx context.Context, instance *operatorv1beta1.OpenStack) {
+	var err error
+	if derr := r.deleteCRCreationPolicyObjects(ctx); derr != nil {
+		err = &policyApplyError{errors.Wrap(derr, "failed to remove CR creation policy objects")}
+		r.GetLogger(ctx).Error(err, "failed to remove CR creation policy objects")
+	}
+	setCRCreationPolicyCondition(instance, false, err)
+}
+
+// deleteCRCreationPolicyObjects removes the policy and its binding. Both deletes are attempted
+// even if the first fails, or a leftover binding keeps enforcing.
+func (r *OpenStackReconciler) deleteCRCreationPolicyObjects(ctx context.Context) error {
+	var errs []error
+	for _, o := range []struct {
+		obj  client.Object
+		kind string
+	}{
+		{&admissionv1.ValidatingAdmissionPolicy{ObjectMeta: metav1.ObjectMeta{Name: crCreationPolicyName}}, "ValidatingAdmissionPolicy"},
+		{&admissionv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metav1.ObjectMeta{Name: crCreationPolicyName}}, "ValidatingAdmissionPolicyBinding"},
+	} {
+		// the API is not served before Kubernetes 1.30; there is nothing to remove then
+		if err := r.Delete(ctx, o.obj); err != nil && !apierrors.IsNotFound(err) && !meta.IsNoMatchError(err) {
+			errs = append(errs, errors.Wrapf(err, "failed to delete %s %s", o.kind, o.obj.GetName()))
+		}
+	}
+	return utilerrors.NewAggregate(errs)
+}
+
+const crCreationPolicyMaxErrLen = 256
+
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "..."
+	}
+	return s
+}
+
+// crCreationPolicyName is the name of the generated ValidatingAdmissionPolicy and its binding
+// (bindata/operator/cr-creation-policy.yaml), which the controller applies, deletes and watches.
+const crCreationPolicyName = "openstack-cr-creation"
+
+// crCreationPolicyActions returns the validationActions of the binding for a mode;
+// an empty (not defaulted) mode is enforce.
+func crCreationPolicyActions(mode string) string {
+	if mode == operatorv1beta1.CRCreationPolicyWarn {
+		return "Warn, Audit"
+	}
+	return "Deny"
+}
+
+func isCRCreationPolicy(o client.Object) bool {
+	gvk := o.GetObjectKind().GroupVersionKind()
+	return o.GetName() == crCreationPolicyName && gvk.Group == admissionv1.GroupName &&
+		(gvk.Kind == "ValidatingAdmissionPolicy" || gvk.Kind == "ValidatingAdmissionPolicyBinding")
+}
+
+// isCRCreationPolicyName is the watch predicate: only the two generated policy objects pass.
+func isCRCreationPolicyName(o client.Object) bool {
+	return o.GetName() == crCreationPolicyName
+}
+
+// crCreationPolicyPredicate is the watch predicate: only the two generated policy objects pass,
+// and an update only when the spec changed (the API server writes status without a reconcile).
+func crCreationPolicyPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc:  func(e event.CreateEvent) bool { return isCRCreationPolicyName(e.Object) },
+		DeleteFunc:  func(e event.DeleteEvent) bool { return isCRCreationPolicyName(e.Object) },
+		GenericFunc: func(e event.GenericEvent) bool { return isCRCreationPolicyName(e.Object) },
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return isCRCreationPolicyName(e.ObjectNew) && e.ObjectNew.GetGeneration() != e.ObjectOld.GetGeneration()
+		},
+	}
+}
+
+// allOpenStacks maps an event of the (cluster scoped) policy objects to every OpenStack CR
+func (r *OpenStackReconciler) allOpenStacks(ctx context.Context, _ client.Object) []reconcile.Request {
+	list := &operatorv1beta1.OpenStackList{}
+	if err := r.List(ctx, list); err != nil {
+		r.GetLogger(ctx).Error(err, "failed to list OpenStack CRs")
+		return nil
+	}
+	reqs := []reconcile.Request{}
+	for i := range list.Items {
+		reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+	}
+	return reqs
 }
 
 func (r *OpenStackReconciler) renderAndApply(
@@ -1006,8 +1272,8 @@ func (r *OpenStackReconciler) renderAndApply(
 	data bindata.RenderData,
 	sourceDirectory string,
 	setControllerReference bool,
-) error {
-	var err error
+) (policySkipped bool, _ error) {
+	var err, policyErr error
 
 	Log := r.GetLogger(ctx)
 	bindir := util.GetEnvVar("BASE_BINDATA", "/bindata")
@@ -1015,12 +1281,12 @@ func (r *OpenStackReconciler) renderAndApply(
 	sourceFullDirectory := filepath.Join(bindir, sourceDirectory)
 	objs, err := bindata.RenderDir(sourceFullDirectory, &data)
 	if err != nil {
-		return errors.Wrapf(err, "failed to render openstack-operator - %s", sourceDirectory)
+		return false, errors.Wrapf(err, "failed to render openstack-operator - %s", sourceDirectory)
 	}
 
 	// If no file found in directory - return error
 	if len(objs) == 0 {
-		return fmt.Errorf("no manifests rendered from %s", sourceFullDirectory)
+		return false, fmt.Errorf("no manifests rendered from %s", sourceFullDirectory)
 	}
 
 	for _, obj := range objs {
@@ -1035,21 +1301,64 @@ func (r *OpenStackReconciler) renderAndApply(
 				Log.Info("Setting controller reference", "object", obj.GetName(), "controller", instance.Name)
 				err = controllerutil.SetControllerReference(instance, obj, r.Scheme)
 				if err != nil {
-					return errors.Wrap(err, "failed to set owner reference")
+					return false, errors.Wrap(err, "failed to set owner reference")
 				}
 			} else {
 				Log.Info("skipping controller reference (cluster scoped)", "object", obj.GetName(), "controller", instance.Name)
 			}
 		}
 
-		// Now apply the object
-		err = bindata.ApplyObject(ctx, r.Client, obj)
-		if err != nil {
-			return errors.Wrapf(err, "failed to apply object %v", obj)
+		policy := isCRCreationPolicy(obj)
+		var applyErr error
+		if policy && data.Data["CRCreationPolicy"] == operatorv1beta1.CRCreationPolicyOff {
+			// mode off: the policy objects are removed instead of applied
+			err = client.IgnoreNotFound(r.Delete(ctx, obj))
+			if err != nil {
+				applyErr = errors.Wrapf(err, "failed to delete %s %s", obj.GetKind(), obj.GetName())
+			}
+		} else {
+			err = bindata.ApplyObject(ctx, r.Client, obj)
+			if err != nil {
+				if policy {
+					// no object dump: the cause stays within the short condition message
+					applyErr = errors.Wrapf(err, "failed to apply %s %s", obj.GetKind(), obj.GetName())
+				} else {
+					applyErr = errors.Wrapf(err, "failed to apply object %v", obj)
+				}
+			}
+		}
+		if applyErr == nil {
+			continue
+		}
+		if !policy {
+			if policyErr != nil {
+				// keep the earlier policy failure first for the condition message; the ordinary
+				// error stays in the chain and the reconcile still fails and retries
+				return policySkipped, fmt.Errorf("%w (also: %w)", policyErr, applyErr)
+			}
+			return policySkipped, applyErr
+		}
+		if meta.IsNoMatchError(err) {
+			// Kubernetes < 1.30: the VAP API is not served; skip the policy, apply the rest
+			policySkipped = true
+		} else if policyErr == nil {
+			// a failing policy must not block the other manifests: remember the first one
+			policyErr = &policyApplyError{applyErr}
 		}
 	}
-	return nil
+	if policySkipped {
+		Log.Info("ValidatingAdmissionPolicy API not served, skipping CR creation policy objects")
+	}
+	if policyErr != nil {
+		return policySkipped, policyErr
+	}
+	return policySkipped, nil
 }
+
+// policyApplyError marks an error applying or deleting the CR creation policy or its binding
+type policyApplyError struct{ error }
+
+func (e *policyApplyError) Unwrap() error { return e.error }
 
 func isServiceOperatorResource(name string) bool {
 	for _, item := range operatorv1beta1.OperatorList {
@@ -1270,10 +1579,31 @@ func (r *OpenStackReconciler) postCleanupObsoleteResources(ctx context.Context, 
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *OpenStackReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	// only the two generated policy objects, by name; create, spec change and delete reconcile
+	byName := builder.WithPredicates(crCreationPolicyPredicate())
+	b := ctrl.NewControllerManagedBy(mgr).
 		Owns(&appsv1.Deployment{}).
-		For(&operatorv1beta1.OpenStack{}).
-		Complete(r)
+		For(&operatorv1beta1.OpenStack{})
+	// the VAP API is GA in Kubernetes 1.30; without it the watch would fail the manager start
+	if policyAPIServed(mgr.GetRESTMapper()) {
+		b = b.
+			Watches(&admissionv1.ValidatingAdmissionPolicy{}, handler.EnqueueRequestsFromMapFunc(r.allOpenStacks), byName).
+			Watches(&admissionv1.ValidatingAdmissionPolicyBinding{}, handler.EnqueueRequestsFromMapFunc(r.allOpenStacks), byName)
+	} else {
+		ctrl.Log.Info("admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy is not served, not watching the CR creation policy")
+	}
+	return b.Complete(r)
+}
+
+// policyAPIServed tells if the cluster serves the v1 ValidatingAdmissionPolicy(Binding) kinds
+func policyAPIServed(m meta.RESTMapper) bool {
+	for _, kind := range []string{"ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"} {
+		_, err := m.RESTMapping(schema.GroupKind{Group: admissionv1.GroupName, Kind: kind}, "v1")
+		if err != nil {
+			return !meta.IsNoMatchError(err) // other errors: keep the watch, fail loud at start
+		}
+	}
+	return true
 }
 
 // cleanupRabbitMQClusterOperator removes the old rabbitmq-cluster-operator
