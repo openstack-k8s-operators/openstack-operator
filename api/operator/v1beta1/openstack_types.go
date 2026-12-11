@@ -204,12 +204,28 @@ type OperatorSpec struct {
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
 }
 
+// ReservedOperatorEnvVars are environment variables this operator sets on a service
+// operator deployment to select how the deployment manifest itself is rendered, down
+// to which volumes are mounted. Honoring an override of one of them would produce a
+// container that disagrees with its own manifest, for example a manager told not to
+// serve webhooks while the manifest still mounts and expects serving certificates, so
+// an override naming one of them is ignored.
+var ReservedOperatorEnvVars = []string{"ENABLE_WEBHOOKS", "METRICS_CERTS"}
+
 // ContainerSpec - customization for the container spec
 type ContainerSpec struct {
 	// +kubebuilder:validation:Optional
 	// Resources - Compute Resources for the service operator controller manager
 	// https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// +kubebuilder:validation:Optional
+	// +listType=map
+	// +listMapKey=name
+	// Env - Environment variables for the container. An entry replaces the variable
+	// this operator sets under the same name, and is added otherwise. ENABLE_WEBHOOKS
+	// and METRICS_CERTS are reserved and an entry naming one of them is ignored.
+	Env []corev1.EnvVar `json:"env,omitempty"`
 }
 
 // OpenStackStatus defines the observed state of OpenStack
