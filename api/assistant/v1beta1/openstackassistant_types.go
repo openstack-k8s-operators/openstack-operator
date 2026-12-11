@@ -146,6 +146,37 @@ type ConfigMount struct {
 	MountPath string `json:"mountPath"`
 }
 
+// Network policy modes supported by OpenStackAssistant.
+const (
+	NetworkPolicyDisabled      = "Disabled"
+	NetworkPolicyIngress       = "Ingress"
+	NetworkPolicyEgress        = "Egress"
+	NetworkPolicyIngressEgress = "IngressEgress"
+)
+
+// AssistantNetworkPolicySpec controls the operator-owned policy for the Assistant pod.
+type AssistantNetworkPolicySpec struct {
+	// Mode selects which directions to isolate. New Assistants default to IngressEgress.
+	// The baseline grants no ingress. Egress permits DNS, the cluster API,
+	// the primary Lightspeed endpoint and MCP endpoints discovered from OpenStackClient.
+	// +kubebuilder:validation:Enum=Disabled;Ingress;Egress;IngressEgress
+	// +optional
+	Mode string `json:"mode,omitempty"`
+}
+
+// EffectiveMode retains the pre-policy behavior for stored Assistants with no mode.
+func (s *AssistantNetworkPolicySpec) EffectiveMode() string {
+	if s == nil || s.Mode == "" {
+		return NetworkPolicyDisabled
+	}
+	return s.Mode
+}
+
+// EgressEnabled reports whether outbound connections need discovery.
+func (s *AssistantNetworkPolicySpec) EgressEnabled() bool {
+	return s != nil && (s.Mode == NetworkPolicyEgress || s.Mode == NetworkPolicyIngressEgress)
+}
+
 // OpenStackAssistantSpec defines the desired state of OpenStackAssistant
 type OpenStackAssistantSpec struct {
 	// ContainerImage is the agent/harness image (will be set to the
@@ -173,6 +204,11 @@ type OpenStackAssistantSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	MCPServers []MCPServerRef `json:"mcpServers,omitempty"`
+
+	// NetworkPolicy controls the Assistant's baseline network policy. Administrators
+	// can allow additional destinations with separate Kubernetes NetworkPolicies.
+	// +kubebuilder:validation:Optional
+	NetworkPolicy *AssistantNetworkPolicySpec `json:"networkPolicy,omitempty"`
 
 	// +kubebuilder:validation:Optional
 	// +operator-sdk:csv:customresourcedefinitions:type=spec

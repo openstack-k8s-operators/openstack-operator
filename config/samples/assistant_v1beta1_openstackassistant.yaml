@@ -23,3 +23,7 @@ spec:
   mcpServers:
     - name: openstack
       openstackClientRef: openstackclient
+  # New Assistants default to ingress and egress isolation. Allow extra destinations with
+  # separate NetworkPolicy objects selecting this Assistant.
+  networkPolicy:
+    mode: IngressEgress

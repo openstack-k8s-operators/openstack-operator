@@ -312,6 +312,23 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              networkPolicy:
+                description: |-
+                  NetworkPolicy controls the Assistant's baseline network policy. Administrators
+                  can allow additional destinations with separate Kubernetes NetworkPolicies.
+                properties:
+                  mode:
+                    description: |-
+                      Mode selects which directions to isolate. New Assistants default to IngressEgress.
+                      The baseline grants no ingress. Egress permits DNS, the cluster API,
+                      the primary Lightspeed endpoint and MCP endpoints discovered from OpenStackClient.
+                    enum:
+                    - Disabled
+                    - Ingress
+                    - Egress
+                    - IngressEgress
+                    type: string
+                type: object
               nodeSelector:
                 additionalProperties:
                   type: string

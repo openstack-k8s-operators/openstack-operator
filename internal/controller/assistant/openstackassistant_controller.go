@@ -23,11 +23,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/go-logr/logr"
 
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8s_errors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -45,11 +48,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/openstack-k8s-operators/lib-common/modules/common"
 	condition "github.com/openstack-k8s-operators/lib-common/modules/common/condition"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/configmap"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/env"
 	helper "github.com/openstack-k8s-operators/lib-common/modules/common/helper"
+	"github.com/openstack-k8s-operators/lib-common/modules/common/networkpolicy"
 	common_rbac "github.com/openstack-k8s-operators/lib-common/modules/common/rbac"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/tls"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/util"
@@ -60,9 +63,10 @@ import (
 )
 
 const (
-	assistantFinalizer        = "assistant.openstack.org/finalizer"
-	defaultOperatorsNamespace = "openstack-operators"
-	operatorLogsRBACSuffix    = "-operator-logs"
+	assistantFinalizer          = "assistant.openstack.org/finalizer"
+	defaultOperatorsNamespace   = "openstack-operators"
+	operatorLogsRBACSuffix      = "-operator-logs"
+	networkGenerationAnnotation = "assistant.openstack.org/network-generation"
 )
 
 // OpenStackAssistantReconciler reconciles a OpenStackAssistant object
@@ -84,6 +88,9 @@ func (r *OpenStackAssistantReconciler) GetLogger(ctx context.Context) logr.Logge
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch
+// +kubebuilder:rbac:groups="networking.k8s.io",resources=networkpolicies,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups="discovery.k8s.io",resources=endpointslices,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="rbac.authorization.k8s.io",resources=roles,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="rbac.authorization.k8s.io",resources=rolebindings,verbs=get;list;watch;create;update;patch
@@ -163,6 +170,7 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	cl := condition.CreateList(
 		condition.UnknownCondition(assistantv1.OpenStackAssistantReadyCondition, condition.InitReason, assistantv1.OpenStackAssistantReadyInitMessage),
+		condition.UnknownCondition(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, condition.InitReason, "Assistant network policy not configured"),
 		condition.UnknownCondition(condition.ServiceAccountReadyCondition, condition.InitReason, condition.ServiceAccountReadyInitMessage),
 		condition.UnknownCondition(condition.RoleReadyCondition, condition.InitReason, condition.RoleReadyInitMessage),
 		condition.UnknownCondition(condition.RoleBindingReadyCondition, condition.InitReason, condition.RoleBindingReadyInitMessage),
@@ -197,6 +205,36 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{Requeue: true}, nil
 	}
 
+	// Isolate existing pods as well as new deployments, even if endpoint or
+	// configuration discovery below is not yet ready. Never replace a valid
+	// policy with this baseline during subsequent reconciliations.
+	if err := r.ensureInitialNetworkPolicy(ctx, instance); err != nil {
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
+			condition.ErrorReason, condition.SeverityWarning, "Cannot establish Assistant network policy: %s", err))
+		return ctrl.Result{}, err
+	}
+
+	egressEnabled := instance.Spec.NetworkPolicy.EgressEnabled()
+	if !egressEnabled {
+		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant network policy mode: %s", instance.Spec.NetworkPolicy.EffectiveMode())
+	}
+
+	// Dependencies can change without changing the Assistant generation. If
+	// reconciliation returns before we can derive the current destinations,
+	// revoke the previous rules even when the existing pod is still running.
+	networkInputsResolved := false
+	defer func() {
+		if !egressEnabled || networkInputsResolved {
+			return
+		}
+		err := r.applyNetworkPolicy(ctx, instance, openstackassistant.IsolatedNetworkPolicySpec(instance))
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
+			condition.RequestedReason, condition.SeverityWarning, "Waiting for Assistant network dependencies"))
+		_err = errors.Join(_err, err)
+	}()
+
 	// Namespace RBAC
 	rbacRules := namespacedRbacRules()
 	rbacResult, err := common_rbac.ReconcileRbac(ctx, helper, instance, rbacRules)
@@ -215,9 +253,7 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{}, err
 	}
 
-	assistantLabels := map[string]string{
-		common.AppSelector: "openstackassistant",
-	}
+	assistantLabels := openstackassistant.AssistantPodLabels(instance)
 
 	configVars := make(map[string]env.Setter)
 	effectiveCABundleSecretName := ""
@@ -355,6 +391,18 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 		resolvedMCPServers,
 		effectiveCABundleSecretName,
 	)
+
+	// Apply the complete egress policy before starting or replacing the pod.
+	networkInputsResolved = true
+	if egressEnabled {
+		if err := r.reconcileNetworkPolicy(ctx, instance, resolvedMCPServers); err != nil {
+			instance.Status.Conditions.Set(condition.FalseCondition(
+				assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
+				condition.ErrorReason, condition.SeverityWarning, "Cannot configure Assistant egress: %s", err))
+			return ctrl.Result{}, err
+		}
+		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant network policy mode: %s", instance.Spec.NetworkPolicy.EffectiveMode())
+	}
 
 	podSpecHash, err := util.ObjectHash(spec)
 	if err != nil {
@@ -789,10 +837,23 @@ func (r *OpenStackAssistantReconciler) SetupWithManager(
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&assistantv1.OpenStackAssistant{}).
 		Owns(&corev1.Pod{}).
+		Owns(&networkingv1.NetworkPolicy{}).
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&rbacv1.Role{}).
 		Owns(&rbacv1.RoleBinding{}).
+		Watches(
+			&corev1.Service{},
+			handler.EnqueueRequestsFromMapFunc(r.findAssistantsForNetworkChange),
+			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
+		).
+		Watches(
+			&discoveryv1.EndpointSlice{},
+			handler.EnqueueRequestsFromMapFunc(r.findAssistantsForNetworkChange),
+			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}, predicate.NewPredicateFuncs(func(obj client.Object) bool {
+				return obj.GetNamespace() == "default"
+			})),
+		).
 		Watches(
 			&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(r.findObjectsForSrc),
@@ -809,6 +870,127 @@ func (r *OpenStackAssistantReconciler) SetupWithManager(
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
 		Complete(r)
+}
+
+func (r *OpenStackAssistantReconciler) ensureInitialNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant) error {
+	if instance.Spec.NetworkPolicy.EffectiveMode() == assistantv1.NetworkPolicyDisabled {
+		policy := &networkingv1.NetworkPolicy{}
+		if err := r.Get(ctx, client.ObjectKeyFromObject(instance), policy); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if !metav1.IsControlledBy(policy, instance) {
+			return nil
+		}
+		return client.IgnoreNotFound(r.Delete(ctx, policy, client.Preconditions{UID: &policy.UID, ResourceVersion: &policy.ResourceVersion}))
+	}
+	// Add the policy selector to an existing owned pod during an upgrade, even
+	// when configuration discovery is not ready to reach pod reconciliation.
+	assistantPod := &corev1.Pod{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(instance), assistantPod); err == nil {
+		if metav1.IsControlledBy(assistantPod, instance) {
+			labels := openstackassistant.AssistantPodLabels(instance)
+			needsLabels := false
+			for key, value := range labels {
+				if current, found := assistantPod.Labels[key]; !found || current != value {
+					needsLabels = true
+				}
+			}
+			if needsLabels {
+				before := assistantPod.DeepCopy()
+				assistantPod.Labels = util.MergeStringMaps(labels, assistantPod.Labels)
+				if err := r.Patch(ctx, assistantPod, client.MergeFrom(before)); err != nil {
+					return err
+				}
+			}
+		}
+	} else if !k8s_errors.IsNotFound(err) {
+		return err
+	}
+
+	policy := &networkingv1.NetworkPolicy{}
+	err := r.Get(ctx, client.ObjectKeyFromObject(instance), policy)
+	if err == nil {
+		if !metav1.IsControlledBy(policy, instance) {
+			return fmt.Errorf("NetworkPolicy %s is not owned by this Assistant", instance.Name)
+		}
+		if instance.Spec.NetworkPolicy.EgressEnabled() && policy.Annotations[networkGenerationAnnotation] == strconv.FormatInt(instance.Generation, 10) {
+			return nil
+		}
+	} else if !k8s_errors.IsNotFound(err) {
+		return err
+	}
+	// Start isolated before resolving new or changed configuration.
+	return r.applyNetworkPolicy(ctx, instance, openstackassistant.IsolatedNetworkPolicySpec(instance))
+}
+
+func (r *OpenStackAssistantReconciler) reconcileNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant, resolvedMCPServers map[string]string) error {
+	desired, configurationErr := openstackassistant.AssistantNetworkPolicy(ctx, r.Client, instance, resolvedMCPServers)
+	if configurationErr != nil {
+		// A failed rebuild must not retain destinations removed from the CR.
+		return errors.Join(configurationErr, r.applyNetworkPolicy(ctx, instance, openstackassistant.IsolatedNetworkPolicySpec(instance)))
+	}
+	return r.applyNetworkPolicy(ctx, instance, desired.Spec)
+}
+
+func (r *OpenStackAssistantReconciler) applyNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant, spec networkingv1.NetworkPolicySpec) error {
+	policy := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace,
+			Annotations: map[string]string{networkGenerationAnnotation: strconv.FormatInt(instance.Generation, 10)}},
+		Spec: spec,
+	}
+	h, err := helper.NewHelper(instance, &ownedPolicyClient{Client: r.Client, owner: instance}, r.Kclient, r.Scheme, r.GetLogger(ctx))
+	if err != nil {
+		return err
+	}
+	result, err := networkpolicy.NewNetworkPolicy(policy, time.Second).CreateOrPatch(ctx, h)
+	if err == nil && result != (ctrl.Result{}) {
+		return fmt.Errorf("assistant NetworkPolicy %s is not available yet", instance.Name)
+	}
+	return err
+}
+
+// The shared helper sets a controller reference on existing objects. Only
+// expose policies already owned by this Assistant and condition writes on
+// the observed version so a same-name replacement cannot be adopted.
+type ownedPolicyClient struct {
+	client.Client
+	owner    *assistantv1.OpenStackAssistant
+	observed *networkingv1.NetworkPolicy
+}
+
+func (c *ownedPolicyClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	policy := obj.(*networkingv1.NetworkPolicy)
+	if !metav1.IsControlledBy(policy, c.owner) {
+		return fmt.Errorf("NetworkPolicy %s is not owned by this Assistant", key)
+	}
+	c.observed = policy.DeepCopy()
+	return nil
+}
+
+func (c *ownedPolicyClient) Patch(ctx context.Context, obj client.Object, _ client.Patch, opts ...client.PatchOption) error {
+	return c.Client.Patch(ctx, obj, client.MergeFromWithOptions(c.observed, client.MergeFromWithOptimisticLock{}), opts...)
+}
+
+func (r *OpenStackAssistantReconciler) findAssistantsForNetworkChange(ctx context.Context, obj client.Object) []reconcile.Request {
+	if _, isSlice := obj.(*discoveryv1.EndpointSlice); isSlice && obj.GetLabels()[discoveryv1.LabelServiceName] != "kubernetes" {
+		return nil
+	}
+	assistants := &assistantv1.OpenStackAssistantList{}
+	if err := r.List(ctx, assistants); err != nil {
+		r.GetLogger(ctx).Error(err, "Cannot enqueue Assistants for network discovery")
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(assistants.Items))
+	for _, assistant := range assistants.Items {
+		if !assistant.Spec.NetworkPolicy.EgressEnabled() {
+			continue
+		}
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&assistant)})
+	}
+	return requests
 }
 
 func (r *OpenStackAssistantReconciler) findAssistantsForOpenStackClient(ctx context.Context, src client.Object) []reconcile.Request {
