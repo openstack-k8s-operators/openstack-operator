@@ -3,6 +3,15 @@
 # fields with their own privileges. Only allow creating those CRs to the
 # operators themselves and to users who may use the privileged SCC anyway,
 # otherwise creating a CR is a way to get privileged pods.
+#
+# CREATE is denied. UPDATE only warns/audits (and only when .spec changes, e.g.
+# a container image that ends up in a privileged pod) until we know who it
+# would block; change the validationActions of the -update binding to [Deny]
+# to enforce it.
+#
+# Not covered yet (follow-ups): dataplane.openstack.org (drives Ansible/SSH to
+# nodes), and the telemetry ClusterRoleBinding/token secret and baremetal
+# cross-namespace secret handling, which are not SCC shaped.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -13,12 +22,18 @@ spec:
     resourceRules:
     - apiGroups: [core.openstack.org]
       apiVersions: ['*']
-      operations: [CREATE]
+      operations: [CREATE, UPDATE]
       resources: [openstackcontrolplanes]
     - apiGroups: [barbican.openstack.org, cinder.openstack.org, designate.openstack.org, glance.openstack.org, heat.openstack.org, horizon.openstack.org, network.openstack.org, remediation.openstack.org, ironic.openstack.org, keystone.openstack.org, manila.openstack.org, neutron.openstack.org, nova.openstack.org, octavia.openstack.org, baremetal.openstack.org, ovn.openstack.org, placement.openstack.org, swift.openstack.org, telemetry.openstack.org, test.openstack.org, watcher.openstack.org]
       apiVersions: ['*']
-      operations: [CREATE]
+      operations: [CREATE, UPDATE]
       resources: ['*']
+  matchConditions:
+  - name: create-or-spec-change
+    expression: >-
+      request.operation == 'CREATE' ||
+      has(object.spec) != has(oldObject.spec) ||
+      (has(object.spec) && object.spec != oldObject.spec)
   validations:
   - expression: >-
       request.userInfo.username.startsWith('system:serviceaccount:{{ .OperatorNamespace }}:') ||
@@ -35,3 +50,23 @@ metadata:
 spec:
   policyName: openstack-privileged-scc-creators
   validationActions: [Deny]
+  matchResources:
+    resourceRules:
+    - apiGroups: ['*']
+      apiVersions: ['*']
+      operations: [CREATE]
+      resources: ['*']
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openstack-privileged-scc-creators-update
+spec:
+  policyName: openstack-privileged-scc-creators
+  validationActions: [Warn, Audit]
+  matchResources:
+    resourceRules:
+    - apiGroups: ['*']
+      apiVersions: ['*']
+      operations: [UPDATE]
+      resources: ['*']

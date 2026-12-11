@@ -3,7 +3,10 @@ package bindata
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"text/template"
 	"time"
@@ -104,7 +107,7 @@ func TestSCCCreatorPolicy(t *testing.T) {
 	// let every impersonated user create the resources; the policy must be what decides
 	if err := admin.Create(ctx, &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{Name: "creators"},
-		Rules:      []rbacv1.PolicyRule{{APIGroups: []string{"cinder.openstack.org", "core.openstack.org", "keystone.openstack.org"}, Resources: []string{"*"}, Verbs: []string{"create"}}},
+		Rules:      []rbacv1.PolicyRule{{APIGroups: []string{"cinder.openstack.org", "core.openstack.org", "keystone.openstack.org"}, Resources: []string{"*"}, Verbs: []string{"create", "update", "patch"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +145,7 @@ func TestSCCCreatorPolicy(t *testing.T) {
 	// the policy takes a moment to become active: wait until the tenant is rejected
 	deadline := time.Now().Add(30 * time.Second)
 	for i := 0; ; i++ {
-		err := as("tenant", "creators").Create(ctx, cr("cinder.openstack.org", "Cinder", "probe"+string(rune('a'+i))))
+		err := as("tenant", "creators").Create(ctx, cr("cinder.openstack.org", "Cinder", fmt.Sprintf("probe%d", i)))
 		if apierrors.IsForbidden(err) || apierrors.IsInvalid(err) {
 			break
 		}
@@ -169,9 +172,86 @@ func TestSCCCreatorPolicy(t *testing.T) {
 		{"cluster admin", admin, "core.openstack.org", "OpenStackControlPlane", false},
 	}
 	for i, tc := range tests {
-		err := tc.c.Create(ctx, cr(tc.group, tc.kind, "t"+string(rune('a'+i))))
+		err := tc.c.Create(ctx, cr(tc.group, tc.kind, fmt.Sprintf("t%d", i)))
 		if (err != nil) != tc.wantErr {
 			t.Errorf("%s: err = %v, wantErr %v", tc.name, err, tc.wantErr)
 		}
 	}
+
+	// UPDATE only warns, and only when .spec changes
+	existing := cr("cinder.openstack.org", "Cinder", "upd")
+	existing.Object["spec"] = map[string]any{"image": "a"}
+	if err := admin.Create(ctx, existing); err != nil {
+		t.Fatal(err)
+	}
+	update := func(c client.Client, mutate func(*uns.Unstructured)) error {
+		o := cr("cinder.openstack.org", "Cinder", "upd")
+		if err := admin.Get(ctx, client.ObjectKeyFromObject(o), o); err != nil {
+			return err
+		}
+		mutate(o)
+		return c.Update(ctx, o)
+	}
+	setImage := func(img string) func(*uns.Unstructured) {
+		return func(o *uns.Unstructured) { o.Object["spec"] = map[string]any{"image": img} }
+	}
+	setLabel := func(o *uns.Unstructured) { o.SetLabels(map[string]string{"x": "y"}) }
+	updTests := []struct {
+		name     string
+		user     string
+		mutate   func(*uns.Unstructured)
+		wantWarn bool
+	}{
+		{"tenant changes spec", "tenant", setImage("b"), true},
+		{"tenant changes only metadata", "tenant", setLabel, false},
+		{"operator namespace SA changes spec", "system:serviceaccount:openstack-operators:cinder-operator-controller-manager", setImage("c"), false},
+		{"user allowed to use privileged SCC changes spec", "scc-user", setImage("d"), false},
+	}
+	for _, tc := range updTests {
+		var warns *warnRecorder
+		var err error
+		// the update binding may lag the create binding a little
+		for end := time.Now().Add(15 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+			c := rest.CopyConfig(cfg)
+			c.Impersonate = rest.ImpersonationConfig{UserName: tc.user, Groups: []string{"creators"}}
+			warns = &warnRecorder{}
+			c.WarningHandler = warns
+			var cl client.Client
+			if cl, err = client.New(c, client.Options{Scheme: s}); err != nil {
+				t.Fatal(err)
+			}
+			if err = update(cl, tc.mutate); err != nil {
+				t.Errorf("%s: update must never be denied, got %v", tc.name, err)
+				break
+			}
+			if warns.has("privileged SecurityContextConstraint") == tc.wantWarn || time.Now().After(end) {
+				break
+			}
+		}
+		if got := warns.has("privileged SecurityContextConstraint"); got != tc.wantWarn {
+			t.Errorf("%s: warned = %v, want %v", tc.name, got, tc.wantWarn)
+		}
+	}
+}
+
+type warnRecorder struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+func (w *warnRecorder) HandleWarningHeader(_ int, _ string, text string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.msgs = append(w.msgs, text)
+}
+
+func (w *warnRecorder) has(sub string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, m := range w.msgs {
+		if strings.Contains(m, sub) {
+			return true
+		}
+	}
+	return false
 }
