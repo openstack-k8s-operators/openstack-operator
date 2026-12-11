@@ -761,6 +761,52 @@ func TestMergeEnvVars(t *testing.T) {
 				},
 			},
 		},
+		{
+			// ENABLE_WEBHOOKS and METRICS_CERTS select how the deployment manifest
+			// around the container is rendered, so an override of one is ignored
+			// rather than producing a container that disagrees with its manifest.
+			name: "Reserved env var is ignored",
+			defaults: []corev1.EnvVar{
+				{Name: "OPERATOR_NAMESPACE", Value: "default-namespace"},
+				{Name: "ENABLE_WEBHOOKS", Value: "true"},
+				{Name: "METRICS_CERTS", Value: "true"},
+			},
+			custom: []corev1.EnvVar{
+				{Name: "ENABLE_WEBHOOKS", Value: "false"},
+				{Name: "METRICS_CERTS", Value: "false"},
+			},
+			expected: []corev1.EnvVar{
+				{Name: "OPERATOR_NAMESPACE", Value: "default-namespace"},
+				{Name: "ENABLE_WEBHOOKS", Value: "true"},
+				{Name: "METRICS_CERTS", Value: "true"},
+			},
+		},
+		{
+			name: "Reserved env var is ignored while the rest of the override applies",
+			defaults: []corev1.EnvVar{
+				{Name: "ENABLE_WEBHOOKS", Value: "true"},
+			},
+			custom: []corev1.EnvVar{
+				{Name: "ENABLE_WEBHOOKS", Value: "false"},
+				{Name: "BGP_ALLOWED_NAMESPACES", Value: "openstack"},
+			},
+			expected: []corev1.EnvVar{
+				{Name: "ENABLE_WEBHOOKS", Value: "true"},
+				{Name: "BGP_ALLOWED_NAMESPACES", Value: "openstack"},
+			},
+		},
+		{
+			name: "Reserved env var is not added when it is not already set",
+			defaults: []corev1.EnvVar{
+				{Name: "LOG_LEVEL", Value: "info"},
+			},
+			custom: []corev1.EnvVar{
+				{Name: "ENABLE_WEBHOOKS", Value: "true"},
+			},
+			expected: []corev1.EnvVar{
+				{Name: "LOG_LEVEL", Value: "info"},
+			},
+		},
 	}
 
 	for _, tc := range testCases {

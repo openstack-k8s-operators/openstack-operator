@@ -122,6 +122,10 @@ func SetOverrides(opOvr operatorv1beta1.OperatorSpec, op *Operator) {
 // mergeEnvVars merges custom environment variables with default environment variables.
 // If a custom env var has the same name as a default one, it overrides the default.
 // Otherwise, the custom env var is added to the list.
+//
+// Variables named in ReservedOperatorEnvVars are dropped from the custom set, because
+// the same template that renders the container reads them to decide what to render
+// around it.
 func mergeEnvVars(defaults, custom []corev1.EnvVar) []corev1.EnvVar {
 	if len(custom) == 0 {
 		return defaults
@@ -133,6 +137,10 @@ func mergeEnvVars(defaults, custom []corev1.EnvVar) []corev1.EnvVar {
 
 	// For each custom env var, check if it should override a default one
 	for _, customEnv := range custom {
+		if slices.Contains(operatorv1beta1.ReservedOperatorEnvVars, customEnv.Name) {
+			continue
+		}
+
 		f := func(c corev1.EnvVar) bool {
 			return c.Name == customEnv.Name
 		}

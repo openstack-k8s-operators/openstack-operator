@@ -58,7 +58,10 @@ spec:
                         manager container
                       properties:
                         env:
-                          description: Env - Environment variables for the container
+                          description: |-
+                            Env - Environment variables for the container. An entry replaces the variable
+                            this operator sets under the same name, and is added otherwise. ENABLE_WEBHOOKS
+                            and METRICS_CERTS are reserved and an entry naming one of them is ignored.
                           items:
                             description: EnvVar represents an environment variable
                               present in a Container.
@@ -177,6 +180,9 @@ spec:
                             - name
                             type: object
                           type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
                         resources:
                           description: |-
                             Resources - Compute Resources for the service operator controller manager
