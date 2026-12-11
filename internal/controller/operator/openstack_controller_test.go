@@ -18,6 +18,8 @@ package operator
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	certmgrv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -25,16 +27,24 @@ import (
 	. "github.com/onsi/gomega" //revive:disable:dot-imports
 
 	operatorv1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/operator/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/operator/bindata"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	uns "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 )
 
 func newTestScheme(t *testing.T) *runtime.Scheme {
@@ -44,6 +54,7 @@ func newTestScheme(t *testing.T) *runtime.Scheme {
 	g.Expect(corev1.AddToScheme(s)).To(Succeed())
 	g.Expect(operatorv1beta1.AddToScheme(s)).To(Succeed())
 	g.Expect(certmgrv1.AddToScheme(s)).To(Succeed())
+	g.Expect(admissionv1.AddToScheme(s)).To(Succeed())
 	return s
 }
 
@@ -231,4 +242,201 @@ func TestAdoptAwayServiceAccounts(t *testing.T) {
 
 	// Idempotent: calling it again with the reference already gone must not error.
 	g.Expect(r.adoptAwayServiceAccounts(context.Background(), instance)).To(Succeed())
+}
+
+// TestCRCreationPolicyModes renders the real generated policy file through
+// renderAndApply for each mode and checks what ends up in the (fake) cluster.
+func TestCRCreationPolicyModes(t *testing.T) {
+	dir := t.TempDir()
+	g := NewWithT(t)
+	raw, err := os.ReadFile("../../../bindata/operator/cr-creation-policy.yaml")
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(os.MkdirAll(filepath.Join(dir, "operator"), 0o755)).To(Succeed())
+	g.Expect(os.WriteFile(filepath.Join(dir, "operator", "cr-creation-policy.yaml"), raw, 0o600)).To(Succeed())
+	t.Setenv("BASE_BINDATA", dir)
+
+	actions := func(c client.Client) []string {
+		b := &admissionv1.ValidatingAdmissionPolicyBinding{}
+		g.Expect(c.Get(context.Background(), client.ObjectKey{Name: crCreationPolicyName}, b)).To(Succeed())
+		out := []string{}
+		for _, a := range b.Spec.ValidationActions {
+			out = append(out, string(a))
+		}
+		return out
+	}
+	exists := func(c client.Client) (bool, bool) {
+		p := c.Get(context.Background(), client.ObjectKey{Name: crCreationPolicyName}, &admissionv1.ValidatingAdmissionPolicy{})
+		b := c.Get(context.Background(), client.ObjectKey{Name: crCreationPolicyName}, &admissionv1.ValidatingAdmissionPolicyBinding{})
+		return p == nil, b == nil
+	}
+
+	apply := func(c client.Client, mode string) error {
+		instance := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"}}
+		instance.Spec.CRCreationPolicy = mode
+		data := bindata.MakeRenderData()
+		data.Data["OperatorNamespace"] = instance.Namespace
+		data.Data["CRCreationPolicy"] = mode
+		data.Data["CRCreationPolicyActions"] = crCreationPolicyActions(mode)
+		r := &OpenStackReconciler{Client: c, Scheme: newTestScheme(t)}
+		_, err := r.renderAndApply(context.Background(), instance, data, "operator", true)
+		return err
+	}
+
+	for mode, want := range map[string][]string{
+		"":                                      {"Deny"}, // field not defaulted: enforce
+		operatorv1beta1.CRCreationPolicyEnforce: {"Deny"},
+		operatorv1beta1.CRCreationPolicyWarn:    {"Warn", "Audit"},
+	} {
+		c := fakeclient.NewClientBuilder().WithScheme(newTestScheme(t)).Build()
+		g.Expect(apply(c, mode)).To(Succeed(), mode)
+		g.Expect(actions(c)).To(Equal(want), mode)
+		// applying again (what every reconcile does) and switching mode updates in place
+		g.Expect(apply(c, mode)).To(Succeed(), mode)
+	}
+
+	// switching enforce -> warn -> off deletes both; off on a cluster without them is fine
+	c := fakeclient.NewClientBuilder().WithScheme(newTestScheme(t)).Build()
+	g.Expect(apply(c, operatorv1beta1.CRCreationPolicyEnforce)).To(Succeed())
+	g.Expect(apply(c, operatorv1beta1.CRCreationPolicyWarn)).To(Succeed())
+	g.Expect(actions(c)).To(Equal([]string{"Warn", "Audit"}))
+	p, b := exists(c)
+	g.Expect(p && b).To(BeTrue())
+	g.Expect(apply(c, operatorv1beta1.CRCreationPolicyOff)).To(Succeed())
+	p, b = exists(c)
+	g.Expect(p || b).To(BeFalse())
+	g.Expect(apply(c, operatorv1beta1.CRCreationPolicyOff)).To(Succeed())
+	// back to enforce restores them (also what the watch triggers after a manual delete)
+	g.Expect(apply(c, operatorv1beta1.CRCreationPolicyEnforce)).To(Succeed())
+	p, b = exists(c)
+	g.Expect(p && b).To(BeTrue())
+}
+
+func TestAllOpenStacksMapsPolicyEvents(t *testing.T) {
+	g := NewWithT(t)
+	c := fakeclient.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(
+		&operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "ns1"}},
+		&operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "ns2"}},
+	).Build()
+	r := &OpenStackReconciler{Client: c}
+	reqs := r.allOpenStacks(context.Background(), &admissionv1.ValidatingAdmissionPolicy{})
+	g.Expect(reqs).To(HaveLen(2))
+}
+
+// TestApplyOperatorAppliesPolicy goes through the real applyOperator with the real
+// bindata/operator directory, so data missing for any template of that directory
+// (missingkey=error) fails the test.
+func TestApplyOperatorAppliesPolicy(t *testing.T) {
+	g := NewWithT(t)
+	t.Setenv("BASE_BINDATA", "../../../bindata")
+	oldImages := envRelatedOperatorImages
+	envRelatedOperatorImages = map[string]*string{operatorv1beta1.OpenStackOperatorName: ptr.To("quay.io/test/openstack-operator:latest")}
+	t.Cleanup(func() { envRelatedOperatorImages = oldImages })
+
+	for mode, want := range map[string][]string{
+		"":                                      {"Deny"},
+		operatorv1beta1.CRCreationPolicyEnforce: {"Deny"},
+		operatorv1beta1.CRCreationPolicyWarn:    {"Warn", "Audit"},
+	} {
+		c := fakeclient.NewClientBuilder().WithScheme(newTestScheme(t)).Build()
+		instance := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"}}
+		instance.Spec.CRCreationPolicy = mode
+		r := &OpenStackReconciler{Client: c, Scheme: newTestScheme(t)}
+		g.Expect(r.applyOperator(context.Background(), instance)).To(Succeed(), mode)
+
+		b := &admissionv1.ValidatingAdmissionPolicyBinding{}
+		g.Expect(c.Get(context.Background(), client.ObjectKey{Name: crCreationPolicyName}, b)).To(Succeed(), mode)
+		got := []string{}
+		for _, a := range b.Spec.ValidationActions {
+			got = append(got, string(a))
+		}
+		g.Expect(got).To(Equal(want), mode)
+	}
+
+	c := fakeclient.NewClientBuilder().WithScheme(newTestScheme(t)).Build()
+	instance := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"}}
+	instance.Spec.CRCreationPolicy = operatorv1beta1.CRCreationPolicyOff
+	r := &OpenStackReconciler{Client: c, Scheme: newTestScheme(t)}
+	g.Expect(r.applyOperator(context.Background(), instance)).To(Succeed())
+	err := c.Get(context.Background(), client.ObjectKey{Name: crCreationPolicyName}, &admissionv1.ValidatingAdmissionPolicy{})
+	g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+}
+
+func TestPolicyWatchPredicate(t *testing.T) {
+	g := NewWithT(t)
+	mk := func(name string) client.Object {
+		return &admissionv1.ValidatingAdmissionPolicy{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	}
+	p := predicate.NewPredicateFuncs(isCRCreationPolicyName)
+	for name, want := range map[string]bool{crCreationPolicyName: true, "other": false, "": false} {
+		o := mk(name)
+		g.Expect(p.Create(event.CreateEvent{Object: o})).To(Equal(want), name)
+		g.Expect(p.Update(event.UpdateEvent{ObjectOld: o, ObjectNew: o})).To(Equal(want), name)
+		g.Expect(p.Delete(event.DeleteEvent{Object: o})).To(Equal(want), name)
+		g.Expect(p.Generic(event.GenericEvent{Object: o})).To(Equal(want), name)
+	}
+	// the binding name is the same constant
+	b := &admissionv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metav1.ObjectMeta{Name: crCreationPolicyName}}
+	g.Expect(p.Create(event.CreateEvent{Object: b})).To(BeTrue())
+}
+
+func TestIsCRCreationPolicyMatchesGroup(t *testing.T) {
+	g := NewWithT(t)
+	mk := func(group, kind, name string) client.Object {
+		o := &uns.Unstructured{}
+		o.SetGroupVersionKind(schema.GroupVersionKind{Group: group, Version: "v1", Kind: kind})
+		o.SetName(name)
+		return o
+	}
+	g.Expect(isCRCreationPolicy(mk("admissionregistration.k8s.io", "ValidatingAdmissionPolicy", crCreationPolicyName))).To(BeTrue())
+	g.Expect(isCRCreationPolicy(mk("admissionregistration.k8s.io", "ValidatingAdmissionPolicyBinding", crCreationPolicyName))).To(BeTrue())
+	g.Expect(isCRCreationPolicy(mk("example.com", "ValidatingAdmissionPolicy", crCreationPolicyName))).To(BeFalse())
+	g.Expect(isCRCreationPolicy(mk("admissionregistration.k8s.io", "ValidatingAdmissionPolicy", "other"))).To(BeFalse())
+}
+
+func TestPolicyAPIServed(t *testing.T) {
+	g := NewWithT(t)
+	gv := admissionv1.SchemeGroupVersion
+	served := meta.NewDefaultRESTMapper([]schema.GroupVersion{gv})
+	served.Add(gv.WithKind("ValidatingAdmissionPolicy"), meta.RESTScopeRoot)
+	served.Add(gv.WithKind("ValidatingAdmissionPolicyBinding"), meta.RESTScopeRoot)
+	g.Expect(policyAPIServed(served)).To(BeTrue())
+	g.Expect(policyAPIServed(meta.NewDefaultRESTMapper(nil))).To(BeFalse())
+	// only one of the two kinds served
+	partial := meta.NewDefaultRESTMapper([]schema.GroupVersion{gv})
+	partial.Add(gv.WithKind("ValidatingAdmissionPolicy"), meta.RESTScopeRoot)
+	g.Expect(policyAPIServed(partial)).To(BeFalse())
+}
+
+// TestCRCreationPolicyFieldDefault checks, against a real API server serving the generated
+// OpenStack CRD (config/crd/bases), that the mode defaults to enforce and rejects other values.
+// Needs KUBEBUILDER_ASSETS.
+func TestCRCreationPolicyFieldDefault(t *testing.T) {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Skip("KUBEBUILDER_ASSETS not set")
+	}
+	g := NewWithT(t)
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../../config/crd/bases/operator.openstack.org_openstacks.yaml"}, ErrorIfCRDPathMissing: true}
+	cfg, err := env.Start()
+	g.Expect(err).ToNot(HaveOccurred())
+	defer func() { _ = env.Stop() }()
+	c, err := client.New(cfg, client.Options{Scheme: newTestScheme(t)})
+	g.Expect(err).ToNot(HaveOccurred())
+	ctx := context.Background()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "openstack-operators"}}
+	g.Expect(c.Create(ctx, ns)).To(Succeed())
+
+	os1 := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: ns.Name}}
+	g.Expect(c.Create(ctx, os1)).To(Succeed())
+	got := &operatorv1beta1.OpenStack{}
+	g.Expect(c.Get(ctx, client.ObjectKeyFromObject(os1), got)).To(Succeed())
+	g.Expect(got.Spec.CRCreationPolicy).To(Equal(operatorv1beta1.CRCreationPolicyEnforce))
+
+	bad := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "bad", Namespace: ns.Name}}
+	bad.Spec.CRCreationPolicy = "bogus"
+	g.Expect(apierrors.IsInvalid(c.Create(ctx, bad))).To(BeTrue())
+	for _, m := range []string{"off", "warn", "enforce"} {
+		ok := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "m-" + m, Namespace: ns.Name}}
+		ok.Spec.CRCreationPolicy = m
+		g.Expect(c.Create(ctx, ok)).To(Succeed(), m)
+	}
 }

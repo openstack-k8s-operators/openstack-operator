@@ -434,6 +434,9 @@ done
 
 cd ..
 
+# admission policy and trusted requester role from the CRD groups
+LOCAL_BINARIES=$LOCAL_BINARIES hack/gen-cr-guard.sh
+
 # cleanup
 rm -Rf "$EXTRACT_DIR"
 rm -Rf "$OUT_DATA/manifests"

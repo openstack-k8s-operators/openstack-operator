@@ -49,3 +49,7 @@ jobs:
     - name: Fail if there are local CRD changes in bindata/crds
       run: |
         git diff --quiet bindata/crds
+
+    - name: Fail if the generated CR creation policy or role are out of date
+      run: |
+        git diff --quiet bindata/operator/cr-creation-policy.yaml config/rbac/trusted_requester_role.yaml config/rbac/kustomization.yaml

@@ -26,7 +26,15 @@ const (
 
 	// OpenStackOperatorDeploymentsReadyCondition Status=True condition which indicates if operator deployments are ready
 	OpenStackOperatorDeploymentsReadyCondition condition.Type = "OpenStackOperatorDeploymentsReadyCondition"
+
+	// CRCreationPolicyReadyCondition Status=True condition which indicates that the CR creation policy
+	// is in the state of the effective spec.crCreationPolicy mode (applied for enforce/warn, removed
+	// for off). It is informational and not part of the overall Ready condition.
+	CRCreationPolicyReadyCondition condition.Type = "CRCreationPolicyReady"
 )
+
+// CRCreationPolicySkippedReason - the ValidatingAdmissionPolicy API is not served (Kubernetes < 1.30)
+const CRCreationPolicySkippedReason condition.Reason = "PolicyAPINotServed"
 
 // Common Messages used by Openstack operator
 const (
@@ -61,4 +69,26 @@ const (
 
 	// OpenStackOperatorDeploymentsReadyMessage
 	OpenStackOperatorDeploymentsReadyMessage = "OpenStackOperatorDeployments completed"
+
+	//
+	// CRCreationPolicyReady condition messages
+	//
+
+	// CRCreationPolicyReadyInitMessage
+	CRCreationPolicyReadyInitMessage = "CR creation policy not applied yet"
+
+	// CRCreationPolicyNotEvaluatedMessage
+	CRCreationPolicyNotEvaluatedMessage = "CR creation policy not evaluated"
+
+	// CRCreationPolicyAppliedMessage - arg: mode (enforce or warn)
+	CRCreationPolicyAppliedMessage = "CR creation policy applied, mode %s"
+
+	// CRCreationPolicyOffMessage
+	CRCreationPolicyOffMessage = "CR creation policy mode off, policy and binding removed"
+
+	// CRCreationPolicySkippedMessage - arg: mode
+	CRCreationPolicySkippedMessage = "CR creation policy mode %s not applied: admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy API is not served (Kubernetes < 1.30)"
+
+	// CRCreationPolicyErrorMessage - args: mode, error
+	CRCreationPolicyErrorMessage = "CR creation policy mode %s: error %s"
 )
