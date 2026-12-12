@@ -20,7 +20,7 @@ spec:
         - name: RELATED_IMAGE_DESIGNATE_OPERATOR_MANAGER_IMAGE_URL
           value: quay.io/openstack-k8s-operators/designate-operator@sha256:fbdb646d597c3877eb0337406ea2e102c5e5972d007804c517b8ef328b82e226
         - name: RELATED_IMAGE_GLANCE_OPERATOR_MANAGER_IMAGE_URL
-          value: quay.io/openstack-k8s-operators/glance-operator@sha256:3df8bdfd6abc9896d019a849d0ee97245fa1602dcc2eee1b3dbe7a7172f8d9d1
+          value: quay.io/openstack-k8s-operators/glance-operator@sha256:0950f1e144a63b889176c7261c5f4d3a1f2be0b6c117d448a3fb5dba9cce1ecd
         - name: RELATED_IMAGE_HEAT_OPERATOR_MANAGER_IMAGE_URL
           value: quay.io/openstack-k8s-operators/heat-operator@sha256:bd5ec57b744991a7e5d477d01baac266f902ed5bd6d7399847b23d30cd776088
         - name: RELATED_IMAGE_HORIZON_OPERATOR_MANAGER_IMAGE_URL
@@ -32,7 +32,7 @@ spec:
         - name: RELATED_IMAGE_KEYSTONE_OPERATOR_MANAGER_IMAGE_URL
           value: quay.io/openstack-k8s-operators/keystone-operator@sha256:5355207a74db75ebd6bd084a0ecccb22825f7e318d11bd05add3741efaf19bec
         - name: RELATED_IMAGE_MANILA_OPERATOR_MANAGER_IMAGE_URL
-          value: quay.io/openstack-k8s-operators/manila-operator@sha256:9beea3f8aa7e711c405c339bf7a7fd8cdf2239ba19a3389b9d05a2e4623fdfe4
+          value: quay.io/openstack-k8s-operators/manila-operator@sha256:73c2eacfde1f28f671ddd76665bbc8ab605937343a20c18f8941dce5c5da5bda
         - name: RELATED_IMAGE_MARIADB_OPERATOR_MANAGER_IMAGE_URL
           value: quay.io/openstack-k8s-operators/mariadb-operator@sha256:e1272c4feb10e7dad389111a05fc9689d8d722d6e49172b8ea44bd021712b94e
         - name: RELATED_IMAGE_NEUTRON_OPERATOR_MANAGER_IMAGE_URL
@@ -44,9 +44,9 @@ spec:
         - name: RELATED_IMAGE_OPENSTACK_BAREMETAL_OPERATOR_MANAGER_IMAGE_URL
           value: quay.io/openstack-k8s-operators/openstack-baremetal-operator@sha256:9c672e0d0b11d1856823bfd27603250b58c8d25450aaa726daf9445bf72a83e6
         - name: RELATED_IMAGE_OVN_OPERATOR_MANAGER_IMAGE_URL
-          value: quay.io/openstack-k8s-operators/ovn-operator@sha256:01ae166c73f7efb32d824f60511ec7e762c09142b7daf2d66356b4bef0b2fc28
+          value: quay.io/openstack-k8s-operators/ovn-operator@sha256:b02dcfd3aa1248a96fd49077dfefef1ca654bfca68d832a00d2bb976d7ee8d72
         - name: RELATED_IMAGE_SWIFT_OPERATOR_MANAGER_IMAGE_URL
-          value: quay.io/openstack-k8s-operators/swift-operator@sha256:f5fdf1ad6f8158cc0cb0e910a7827366357ba44a801c6e80904935a04b5bb339
+          value: quay.io/openstack-k8s-operators/swift-operator@sha256:e9cab281a018b0b1cf3f29e45a777e2fd24b99ef76722a3f2430dfe5d383d3e6
         - name: RELATED_IMAGE_TELEMETRY_OPERATOR_MANAGER_IMAGE_URL
           value: quay.io/openstack-k8s-operators/telemetry-operator@sha256:952ba144dad24e787a633833e3f7d817c53fed2fada57219ecf44afe030d69a1
         - name: RELATED_IMAGE_TEST_OPERATOR_MANAGER_IMAGE_URL
