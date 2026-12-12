@@ -15,7 +15,7 @@ require (
 	github.com/openstack-k8s-operators/barbican-operator/api v0.6.1-0.20261128195812-ce7873bb196c
 	github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261128072938-538145baafbe
 	github.com/openstack-k8s-operators/designate-operator/api v0.6.1-0.20261128200209-df5a16a497d0
-	github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261128072539-e6ab7e37254b
+	github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261205135547-5e900f908194
 	github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261128200209-bddb57195865
 	github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261128200207-34d1fe062385
 	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261026075308-c598716245d3
@@ -27,15 +27,15 @@ require (
 	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261020132816-6109367117f2
 	github.com/openstack-k8s-operators/lib-common/modules/test v0.6.1-0.20261020132816-6109367117f2
 	github.com/openstack-k8s-operators/lib-common/modules/users v0.0.0-20261020132816-6109367117f2
-	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261128073339-10653732b248
+	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261205135017-423444bf29fe
 	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261104180656-b48dbd3ab33c
 	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261201045211-065fcd2166b8
 	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261128200610-9500abcd0f7e
 	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261128200210-e9423be867f1
 	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261026075305-8ef1ee7ac55c
 	github.com/openstack-k8s-operators/openstack-operator/api v0.0.0-00010101000000-000000000000
-	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261116082836-b907405053b4
-	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261128072939-e004a855de08
+	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261208110242-17991450f2ab
+	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261205135548-26a45be35eaf
 	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261128200210-131dcfe5201d
 	github.com/openstack-k8s-operators/test-operator/api v0.6.1-0.20261026075302-0ead95a80931
 	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261127081904-c092a06d9634

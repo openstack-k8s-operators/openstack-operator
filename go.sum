@@ -164,8 +164,8 @@ github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261128072938-5
 github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261128072938-538145baafbe/go.mod h1:j2qnDEIYJezLgvzjkDj98YvqP9c5VQ9a/ZrBKDDL7uY=
 github.com/openstack-k8s-operators/designate-operator/api v0.6.1-0.20261128200209-df5a16a497d0 h1:UUqkKFjcJSXzQkF57rZIiF69Wu9Xxpcx0+FN74rC1JU=
 github.com/openstack-k8s-operators/designate-operator/api v0.6.1-0.20261128200209-df5a16a497d0/go.mod h1:EosZHbdLqVx40/HDTn+dVl84uouxigtHRaGxvc0I3tA=
-github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261128072539-e6ab7e37254b h1:iV2Xx5eSxSTmwAKuh3xw/3nTTEC+frVlOJjUXCRGwMo=
-github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261128072539-e6ab7e37254b/go.mod h1:ujYyAecYXDkolNYssoSqZb4Gjrf6B/Q2RYS0kFpjHpA=
+github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261205135547-5e900f908194 h1:HlaJGMvPw6hWZVphha9vE08V7nWIxEQDTemgMVL7JZw=
+github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261205135547-5e900f908194/go.mod h1:ujYyAecYXDkolNYssoSqZb4Gjrf6B/Q2RYS0kFpjHpA=
 github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261128200209-bddb57195865 h1:aiZBkx7Yu8IhEpjSp0PYKoefu7duyD/67PkDaWP6fGY=
 github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261128200209-bddb57195865/go.mod h1:sKC3kjh5atAlIED0YzmhmX6Ex9cmxaJEixrbh6B8MtI=
 github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261128200207-34d1fe062385 h1:e5y0ZAqbAfSY19Y8Sipl0PDVExHbPvwXx9OnfmT80rY=
@@ -190,8 +190,8 @@ github.com/openstack-k8s-operators/lib-common/modules/test v0.6.1-0.202610201328
 github.com/openstack-k8s-operators/lib-common/modules/test v0.6.1-0.20261020132816-6109367117f2/go.mod h1:enei+rhzWgyEqqcrh/1V42M9exsotXPnmsj48g1nqD0=
 github.com/openstack-k8s-operators/lib-common/modules/users v0.0.0-20261020132816-6109367117f2 h1:wdg47QOMRxQZkeaJX+GCCdyXkzNmhBYwNWu1lO69GCk=
 github.com/openstack-k8s-operators/lib-common/modules/users v0.0.0-20261020132816-6109367117f2/go.mod h1:jmVVRfwuFQ3fHLIOAkUrtLgOwEL6j45POzS3PBJuwyM=
-github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261128073339-10653732b248 h1:drzVMsP/oR3AXJdP5rmjxbPxj65mAy4nC1ihij/x5Gs=
-github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261128073339-10653732b248/go.mod h1:lS+vqXKEVGlem2iT5SUJfJ+aVT6DqVDbX8Kf6zayxLM=
+github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261205135017-423444bf29fe h1:hSd0buB0/OEYmBncSwLmqqCXp6oBp13iOrSw9EabkLM=
+github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261205135017-423444bf29fe/go.mod h1:lS+vqXKEVGlem2iT5SUJfJ+aVT6DqVDbX8Kf6zayxLM=
 github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261104180656-b48dbd3ab33c h1:BbkMJAijiIjXG44JGGfqMaph90uLDJLOoaXYHETQeeM=
 github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261104180656-b48dbd3ab33c/go.mod h1:aYtZDTPblDLe/ALLJ2zIyGZ40OOjAeUkGM1bYiHubVk=
 github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261201045211-065fcd2166b8 h1:97JKk64Z0JSr91ffuWQyAP7oWHMUbRcxok8jKkciqV0=
@@ -202,10 +202,10 @@ github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261128200210-
 github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261128200210-e9423be867f1/go.mod h1:UTghIyQQvhRkV5uwXYC9wQxzYypuTlnVHI/67F+wuZs=
 github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261026075305-8ef1ee7ac55c h1:ZP6FvSOzIwZMfWeBfxVYeVSXQiliE89yFsmlDjTA2LU=
 github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261026075305-8ef1ee7ac55c/go.mod h1:pnjnW1Jg+Un2SpSsJO1TsHZEUbmhzFDIm2Pzw88fgnQ=
-github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261116082836-b907405053b4 h1:IL/cLBbk4/CWoQxNC4LoaBPKscaAV/D/2EIahnqUVZ8=
-github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261116082836-b907405053b4/go.mod h1:4gKw3nrE5vigxoG9ToOV9vUuqwGEVbIthvdiZG/QRQM=
-github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261128072939-e004a855de08 h1:U4rpUCCHq2QKkkDqaXUSxWPr0Vc46e9Rv9Wce1K/QIk=
-github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261128072939-e004a855de08/go.mod h1:rApZI0OVnEKvurtQOt6TvJcrTtVHRSPtY2z6EIVIk9U=
+github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261208110242-17991450f2ab h1:UJ7YLhJTj0rW9e5mPY6AZQ4t/Q8Z85RnJHCnIgBVBKs=
+github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261208110242-17991450f2ab/go.mod h1:4gKw3nrE5vigxoG9ToOV9vUuqwGEVbIthvdiZG/QRQM=
+github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261205135548-26a45be35eaf h1:gANcpQ6fxzfqPCWZ8GOiQ7CSY35d2KuhHzBVx8zsigY=
+github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261205135548-26a45be35eaf/go.mod h1:rApZI0OVnEKvurtQOt6TvJcrTtVHRSPtY2z6EIVIk9U=
 github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261128200210-131dcfe5201d h1:8H/84n7b5AT6P15dAlhU5ljPQhJ/qN5ZLaof8uC7kvA=
 github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261128200210-131dcfe5201d/go.mod h1:knZyqm7V4OxvxV8fAwOJqRrgDkQkDpylyU6phYeJm5k=
 github.com/openstack-k8s-operators/test-operator/api v0.6.1-0.20261026075302-0ead95a80931 h1:5NOoOJCWxp72QSTqDAItlpSMmyfyVcwvWGtgrzRoaXQ=
