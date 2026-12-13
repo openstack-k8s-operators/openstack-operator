@@ -6,26 +6,26 @@ require (
 	github.com/cert-manager/cert-manager v1.18.6
 	github.com/go-playground/validator/v10 v10.30.3
 	github.com/onsi/ginkgo/v2 v2.34.0
-	github.com/onsi/gomega v1.44.0
+	github.com/onsi/gomega v1.45.0
 	github.com/openstack-k8s-operators/barbican-operator/api v0.6.1-0.20261208120729-2e5f76af0ad1
-	github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261208120727-d62019b5e8d4
+	github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261212094910-009fee45865b
 	github.com/openstack-k8s-operators/designate-operator/api v0.6.1-0.20261208120725-20ece3c3d337
 	github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261208120726-8fe8aa41d5d1
-	github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261208120724-2468240d2d96
-	github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261208120727-d79c5c04a770
-	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261208070044-dd3e9aaa15de
+	github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261211052525-4ebf92daa67d
+	github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261212091048-c34fb4125d2a
+	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261211162552-7d44559e4e58
 	github.com/openstack-k8s-operators/ironic-operator/api v0.6.1-0.20261208120725-c47bea826912
 	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261208120729-5b9876f9f080
 	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261207152910-009c9c508f8b
 	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261207152910-009c9c508f8b
-	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261208120728-4745c0fbfa9a
+	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261212095347-ecb0f2cd8823
 	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261208070349-b1379cb22e10
 	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261208120727-2a7296914b3a
 	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261208120724-f63652d2ff1b
 	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261208120726-0fec03b48574
 	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261208102438-1f6f33690e18
 	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261208112215-84a9f092f4d3
-	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261208120726-d216712351d1
+	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261212095348-fe13eec76a62
 	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261208120723-413da7ccb82b
 	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261208121357-8952db947fa3
 	github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring v0.77.1-rhobs1 // indirect
@@ -96,10 +96,10 @@ require (
 	github.com/stretchr/objx v0.5.3 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	go.yaml.in/yaml/v2 v2.4.3 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
@@ -107,7 +107,7 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	gomodules.xyz/jsonpatch/v2 v2.5.0 // indirect
-	google.golang.org/protobuf v1.36.11 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.12.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	k8s.io/apiextensions-apiserver v0.33.13 // indirect
