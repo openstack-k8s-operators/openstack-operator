@@ -228,6 +228,10 @@ status:
     reason: Ready
     status: "True"
     type: OpenStackControlPlaneExposeSwiftReady
+  - message: OpenStackControlPlane telemetry service exposed
+    reason: Ready
+    status: "True"
+    type: OpenStackControlPlaneExposeTelemetryReady
   - message: OpenStackControlPlane watcher service exposed
     reason: Ready
     status: "True"
