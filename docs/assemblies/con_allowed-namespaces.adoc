@@ -21,6 +21,40 @@ spec:
 An empty or absent list, which is the default, keeps every operator cluster
 scoped and preserves the previous behaviour.
 
+== Before setting it
+
+Enforcement is per operator, not per deployment. openstack-operator only
+renders the variable; each service operator applies it when its own build
+includes the `lib-common` release that reads it, so the scope switches on
+operator by operator as they are bumped. An operator that has not been bumped
+yet stays cluster scoped and keeps working.
+
+The reverse is what needs care. An operator that reads resources outside the
+deployment breaks, rather than degrades, the moment it starts honouring the
+list without declaring what it reads, because a namespace scoped cache turns
+such a read into an error rather than a `NotFound`. Do not set
+`spec.allowedNamespaces` until these operators are at a build that declares its
+extra namespaces through `WithCacheExtraNamespaces`:
+
+[cols="1,2,2"]
+|===
+| Operator | Namespaces it also reads | What breaks without them
+
+| telemetry
+| `openshift-config-managed`, `openshift-service-ca`
+| Grafana dashboards, cluster signing key
+
+| infra
+| `openshift-frr-k8s`, `metallb-system`
+| `FRRConfiguration` lists
+
+| openstack-baremetal
+| `openshift-machine-api`
+| the `BareMetalHost` resources it provisions
+|===
+
+See also the known limitation on a non-default `bmhNamespace` below.
+
 == What the setting changes
 
 The openstack-operator renders `spec.allowedNamespaces` into an
@@ -44,6 +78,13 @@ The namespace the operators themselves run in, normally
 write their own resources there, for example the RBAC the
 `OpenStackAssistant` controller manages, and a cached read against a namespace
 outside the cache fails instead of returning `NotFound`.
+
+Every operator Deployment carries that namespace in an `OPERATOR_NAMESPACE`
+environment variable, injected through the downward API, so `lib-common` reads
+it rather than inferring it. It also falls back to `POD_NAMESPACE` and to the
+service account namespace file, but only the explicit variable is guaranteed:
+the file is absent when service account token automount is off, and the
+operator then logs that its own namespace is missing from the cache.
 
 Changing `spec.allowedNamespaces` changes the Deployment pod template, so the
 service operator pods roll automatically and pick up the new scope.
@@ -95,36 +136,51 @@ cannot mistake "the operator may look here" for "this namespace is part of the
 deployment" -- which for a check guarding a privileged write would be the
 escalation the check exists to prevent.
 
-=== Adding a namespace no operator can know
+=== Known limitation: a namespace no operator can know
 
 An `OpenStackBaremetalSet.spec.bmhNamespace` that is not the default is set per
-CR, so no operator can know it at startup. Supply it with an
-`operatorOverrides` entry:
+CR, so no operator can know it at startup, and `WithCacheExtraNamespaces` in
+the operator's `main` cannot cover it either.
 
-[,yaml]
-----
-spec:
-  allowedNamespaces:
-  - openstack
-  operatorOverrides:
-  - name: openstack-baremetal
-    controllerManager:
-      env:
-      - name: OPENSTACK_CACHE_EXTRA_NAMESPACES
-        value: my-bmh-namespace
-----
+There is no way to supply it today. `OPENSTACK_CACHE_EXTRA_NAMESPACES` would
+have to be set per operator Deployment, and `operatorOverrides` carries only
+`replicas`, `controllerManager.resources` and `tolerations` -- there is no
+`controllerManager.env`. Setting one in the `OpenStack` CR is silently pruned
+by the API server, so it fails without an error and without an effect.
 
-`OPENSTACK_ALLOWED_NAMESPACES` is overridable the same way on a service
-operator, to narrow one below the namespaces of the deployment. It is reserved
-on the openstack operator itself, which serves the admission webhooks described
-below and would otherwise disagree with the CR.
+Until
+https://github.com/openstack-k8s-operators/openstack-operator/pull/1718[openstack-operator#1718],
+which adds environment variable overrides for operators, do not set
+`spec.allowedNamespaces` on a deployment using a non-default `bmhNamespace`:
+openstack-baremetal-operator would stop seeing the `BareMetalHost` resources it
+provisions. The same applies to narrowing `OPENSTACK_ALLOWED_NAMESPACES` for a
+single operator, which is likewise not possible yet.
 
 == Admission validation
 
-Creating an `OpenStackControlPlane` or an `OpenStackDataPlaneNodeSet` in a
-namespace outside `spec.allowedNamespaces` is rejected by the openstack-operator
-webhooks. No operator would watch such a resource, so it would sit forever
-without conditions or status rather than fail visibly.
+Creating any of these in a namespace outside `spec.allowedNamespaces` is
+rejected by the openstack-operator webhooks:
+
+* `OpenStackControlPlane`
+* `OpenStackVersion`
+* `OpenStackClient`
+* `OpenStackAssistant`
+* `OpenStackBackupConfig`
+* `OpenStackDataPlaneNodeSet`
+* `OpenStackDataPlaneDeployment`
+* `OpenStackDataPlaneService`
+
+No operator would watch such a resource, so it would sit forever without
+conditions or status rather than fail visibly.
+
+That is every resource openstack-operator has a webhook for. Resources owned by
+the service operators, a `Cinder` or a `Glance` for example, are not validated
+here: they are created by openstack-operator in the namespace of the control
+plane that owns them, so they inherit its namespace.
+
+The namespace the operators themselves run in is accepted as well as the listed
+ones, because it is always part of the cache and a resource there is watched
+and reconciled normally.
 
 Updates are only warned about, never rejected. A resource that predates the
 restriction, or one left behind after the list was narrowed, has to stay

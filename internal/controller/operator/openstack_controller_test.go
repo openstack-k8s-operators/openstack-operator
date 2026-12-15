@@ -384,4 +384,17 @@ func TestRenderManagersAllowedNamespaces(t *testing.T) {
 		"name":  "OPENSTACK_ALLOWED_NAMESPACES",
 		"value": "openstack,openstack-b",
 	}))
+
+	// Without this the operator falls back to the service account namespace
+	// file, and when that is not mounted lib-common drops the namespace the
+	// operator runs in from a scoped cache, after which every cached read of a
+	// resource the operator owns fails rather than returning NotFound.
+	g.Expect(env).To(ContainElement(map[string]interface{}{
+		"name": "OPERATOR_NAMESPACE",
+		"valueFrom": map[string]interface{}{
+			"fieldRef": map[string]interface{}{
+				"fieldPath": "metadata.namespace",
+			},
+		},
+	}))
 }

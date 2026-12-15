@@ -41,8 +41,14 @@ func AllowedNamespaces() ([]string, error) {
 	return common_operator.GetAllowedNamespaces()
 }
 
-// outOfScope reports whether namespace falls outside the configured allowed
-// namespaces. It also returns the configured list for use in messages.
+// outOfScope reports whether namespace falls outside what the operators watch.
+// It also returns the configured allowed namespaces for use in messages.
+//
+// The namespace the operators run in counts as in scope even though it is not
+// in the allowed list. lib-common operator.SetManagerOptions always adds it to
+// the manager cache, so a resource there is watched and reconciled, and
+// rejecting it would be rejecting something that works. It stays out of the
+// message, which is about the deployment rather than about the cache.
 func outOfScope(namespace string) (bool, []string, error) {
 	allowedNamespaces, err := AllowedNamespaces()
 	if err != nil {
@@ -53,7 +59,15 @@ func outOfScope(namespace string) (bool, []string, error) {
 		return false, nil, nil
 	}
 
-	return !slices.Contains(allowedNamespaces, namespace), allowedNamespaces, nil
+	if slices.Contains(allowedNamespaces, namespace) {
+		return false, allowedNamespaces, nil
+	}
+
+	if operatorNamespace := common_operator.GetOperatorNamespace(); operatorNamespace != "" && operatorNamespace == namespace {
+		return false, allowedNamespaces, nil
+	}
+
+	return true, allowedNamespaces, nil
 }
 
 // ValidateCreate rejects the creation of a resource in a namespace the operator

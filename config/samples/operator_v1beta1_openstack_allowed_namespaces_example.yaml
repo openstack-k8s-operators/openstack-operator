@@ -13,6 +13,12 @@
 # NOTE: this bounds what the operators watch and reconcile, it does not change
 # their RBAC. It is not a tenant isolation boundary.
 #
+# NOTE: enforcement arrives with each operator's own lib-common bump, not with
+# this field. Do not set it before telemetry, infra and openstack-baremetal are
+# at a build declaring the namespaces they read outside the deployment, nor on a
+# deployment using a non default OpenStackBaremetalSet spec.bmhNamespace. See
+# docs/assemblies/con_allowed-namespaces.adoc.
+#
 apiVersion: operator.openstack.org/v1beta1
 kind: OpenStack
 metadata:

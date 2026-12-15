@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	clientv1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/client/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/webhook/scope"
 )
 
 // nolint:unused
@@ -96,6 +97,15 @@ func (v *OpenStackClientCustomValidator) ValidateCreate(_ context.Context, obj r
 	}
 	openstackclientlog.Info("Validation for OpenStackClient upon creation", "name", openstackclient.GetName())
 
+	// An OpenStackClient in a namespace no operator watches would never be reconciled.
+	if err := scope.ValidateCreate(
+		clientv1beta1.GroupVersion.WithResource("openstackclients").GroupResource(),
+		openstackclient.GetName(),
+		openstackclient.GetNamespace(),
+	); err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateCreate method on the OpenStackClient type
 	return openstackclient.ValidateCreate()
 }
@@ -108,8 +118,16 @@ func (v *OpenStackClientCustomValidator) ValidateUpdate(_ context.Context, oldOb
 	}
 	openstackclientlog.Info("Validation for OpenStackClient upon update", "name", openstackclient.GetName())
 
+	scopeWarnings, err := scope.WarnUpdate(
+		"OpenStackClient", openstackclient.GetName(), openstackclient.GetNamespace())
+	if err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateUpdate method on the OpenStackClient type
-	return openstackclient.ValidateUpdate(oldObj)
+	warnings, err := openstackclient.ValidateUpdate(oldObj)
+
+	return append(scopeWarnings, warnings...), err
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type OpenStackClient.

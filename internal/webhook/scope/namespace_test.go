@@ -159,3 +159,30 @@ func TestWarnUpdateDoesNotBlockFinalizerRemoval(t *testing.T) {
 		t.Fatalf("WarnUpdate() must not reject updates outside the target namespaces, got %v", err)
 	}
 }
+
+// TestOperatorNamespaceIsInScope pins that the namespace the operators run in
+// is accepted even though it is not in spec.allowedNamespaces. lib-common
+// always adds it to the manager cache, so a resource there is watched and
+// reconciled, and rejecting it would be rejecting something that works.
+func TestOperatorNamespaceIsInScope(t *testing.T) {
+	t.Setenv(common_operator.AllowedNamespacesEnvVar, "openstack")
+	t.Setenv(common_operator.OperatorNamespaceEnvVar, "openstack-operators")
+	t.Setenv(common_operator.PodNamespaceEnvVar, "")
+
+	if err := ValidateCreate(ctlplaneGR, "openstack-galera", "openstack-operators"); err != nil {
+		t.Errorf("ValidateCreate() should accept the operator namespace, got %v", err)
+	}
+
+	warnings, err := WarnUpdate("OpenStackControlPlane", "openstack-galera", "openstack-operators")
+	if err != nil {
+		t.Fatalf("WarnUpdate() unexpected error: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("WarnUpdate() should not warn about the operator namespace, got %v", warnings)
+	}
+
+	// A namespace that is neither allowed nor the operator's is still rejected.
+	if err := ValidateCreate(ctlplaneGR, "openstack-galera", "somewhere-else"); err == nil {
+		t.Error("ValidateCreate() should still reject a namespace outside the list")
+	}
+}

@@ -40,6 +40,17 @@ spec:
         command:
         - /manager
         env:
+        # The namespace the operator itself runs in, the same way the
+        # openstack-operator manager gets it in operator.yaml. lib-common
+        # operator.SetManagerOptions adds it to a namespace scoped manager
+        # cache, because an operator reads and writes its own resources here
+        # and a cached read outside the cache fails rather than returning
+        # NotFound. Without this it falls back to the service account namespace
+        # file, which is not there when token automount is off.
+        - name: OPERATOR_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
 {{- range .Deployment.Manager.Env }}
         - name: {{ .Name }}
           value: '{{ .Value }}'

@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	backupv1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/backup/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/webhook/scope"
 )
 
 var openstackbackupconfiglog = logf.Log.WithName("openstackbackupconfig-resource")
@@ -67,6 +68,15 @@ func (v *OpenStackBackupConfigCustomValidator) ValidateCreate(ctx context.Contex
 		return nil, fmt.Errorf("expected an OpenStackBackupConfig object but got %T", obj)
 	}
 	openstackbackupconfiglog.Info("Validation for OpenStackBackupConfig upon creation", "name", backupConfig.GetName())
+
+	// An OpenStackBackupConfig in a namespace no operator watches would never be reconciled.
+	if err := scope.ValidateCreate(
+		backupv1beta1.GroupVersion.WithResource("openstackbackupconfigs").GroupResource(),
+		backupConfig.GetName(),
+		backupConfig.GetNamespace(),
+	); err != nil {
+		return nil, err
+	}
 
 	configList, err := backupv1beta1.GetOpenStackBackupConfigs(ctx, backupConfig.Namespace, backupConfigWebhookClient)
 	if err != nil {
@@ -104,7 +114,8 @@ func (v *OpenStackBackupConfigCustomValidator) ValidateUpdate(_ context.Context,
 	}
 	openstackbackupconfiglog.Info("Validation for OpenStackBackupConfig upon update", "name", backupConfig.GetName())
 
-	return nil, nil
+	return scope.WarnUpdate(
+		"OpenStackBackupConfig", backupConfig.GetName(), backupConfig.GetNamespace())
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type OpenStackBackupConfig.

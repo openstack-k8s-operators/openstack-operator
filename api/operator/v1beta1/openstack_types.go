@@ -195,6 +195,15 @@ type OpenStackSpec struct {
 	// the same list.
 	// Changing this list restarts the service operator deployments.
 	// An empty list, the default, keeps every operator cluster scoped.
+	// Enforcement is per operator and arrives with each operator's own lib-common bump,
+	// not with this field: an operator that has not been bumped yet stays cluster scoped.
+	// Do not set this before the operators that read namespaces outside the deployment
+	// declare them, telemetry (openshift-config-managed, openshift-service-ca), infra
+	// (openshift-frr-k8s, metallb-system) and openstack-baremetal (openshift-machine-api),
+	// nor on a deployment using a non default OpenStackBaremetalSet spec.bmhNamespace,
+	// which cannot be supplied yet. A namespace scoped cache turns a read outside it into
+	// an error rather than a NotFound, so such an operator breaks rather than degrades.
+	// See docs/assemblies/con_allowed-namespaces.adoc.
 	AllowedNamespaces []string `json:"allowedNamespaces,omitempty"`
 }
 

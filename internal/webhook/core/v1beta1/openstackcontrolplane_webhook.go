@@ -39,10 +39,26 @@ var openstackcontrolplanelog = logf.Log.WithName("openstackcontrolplane-resource
 
 var ctlplaneWebhookClient client.Client
 
+// ctlplaneWebhookReader reads straight from the API server rather than through
+// the manager cache.
+//
+// The defaulter below runs on every update with failurePolicy=fail, including
+// the patch that removes a finalizer. Once the manager cache is restricted to
+// spec.allowedNamespaces, a cached read against a namespace outside it fails
+// with "unknown namespace for the cache" instead of returning NotFound, so a
+// control plane left outside the list, after the list was narrowed or because
+// it predates the restriction, could no longer be edited or deleted. An
+// uncached read keeps that path open, the same way the data plane node set
+// webhook already does it.
+var ctlplaneWebhookReader client.Reader
+
 // SetupOpenStackControlPlaneWebhookWithManager registers the webhook for OpenStackControlPlane in the manager.
 func SetupOpenStackControlPlaneWebhookWithManager(mgr ctrl.Manager) error {
 	if ctlplaneWebhookClient == nil {
 		ctlplaneWebhookClient = mgr.GetClient()
+	}
+	if ctlplaneWebhookReader == nil {
+		ctlplaneWebhookReader = mgr.GetAPIReader()
 	}
 
 	return ctrl.NewWebhookManagedBy(mgr).For(&corev1beta1.OpenStackControlPlane{}).
@@ -98,7 +114,7 @@ func (d *OpenStackControlPlaneCustomDefaulter) cacheServiceNames(ctx context.Con
 		if isCreate {
 			r.Spec.Cinder.ServiceName, err = r.CacheServiceNameForCreate(corev1beta1.CinderName)
 		} else {
-			r.Spec.Cinder.ServiceName, err = r.CacheServiceNameForUpdate(ctx, ctlplaneWebhookClient, corev1beta1.CinderName)
+			r.Spec.Cinder.ServiceName, err = r.CacheServiceNameForUpdate(ctx, ctlplaneWebhookReader, corev1beta1.CinderName)
 		}
 		if err != nil {
 			return fmt.Errorf("failed to cache Cinder service name: %w", err)
@@ -113,7 +129,7 @@ func (d *OpenStackControlPlaneCustomDefaulter) cacheServiceNames(ctx context.Con
 		if isCreate {
 			r.Spec.Glance.ServiceName, err = r.CacheServiceNameForCreate(corev1beta1.GlanceName)
 		} else {
-			r.Spec.Glance.ServiceName, err = r.CacheServiceNameForUpdate(ctx, ctlplaneWebhookClient, corev1beta1.GlanceName)
+			r.Spec.Glance.ServiceName, err = r.CacheServiceNameForUpdate(ctx, ctlplaneWebhookReader, corev1beta1.GlanceName)
 		}
 		if err != nil {
 			return fmt.Errorf("failed to cache Glance service name: %w", err)

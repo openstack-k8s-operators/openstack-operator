@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	assistantv1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/assistant/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/webhook/scope"
 )
 
 var openstackassistantlog = logf.Log.WithName("openstackassistant-resource")
@@ -75,6 +76,15 @@ func (v *OpenStackAssistantCustomValidator) ValidateCreate(_ context.Context, ob
 	}
 	openstackassistantlog.Info("Validation for OpenStackAssistant upon creation", "name", openstackassistant.GetName())
 
+	// An OpenStackAssistant in a namespace no operator watches would never be reconciled.
+	if err := scope.ValidateCreate(
+		assistantv1beta1.GroupVersion.WithResource("openstackassistants").GroupResource(),
+		openstackassistant.GetName(),
+		openstackassistant.GetNamespace(),
+	); err != nil {
+		return nil, err
+	}
+
 	return openstackassistant.ValidateCreate()
 }
 
@@ -86,7 +96,15 @@ func (v *OpenStackAssistantCustomValidator) ValidateUpdate(_ context.Context, ol
 	}
 	openstackassistantlog.Info("Validation for OpenStackAssistant upon update", "name", openstackassistant.GetName())
 
-	return openstackassistant.ValidateUpdate(oldObj)
+	scopeWarnings, err := scope.WarnUpdate(
+		"OpenStackAssistant", openstackassistant.GetName(), openstackassistant.GetNamespace())
+	if err != nil {
+		return nil, err
+	}
+
+	warnings, err := openstackassistant.ValidateUpdate(oldObj)
+
+	return append(scopeWarnings, warnings...), err
 }
 
 // ValidateDelete implements webhook.CustomValidator
