@@ -30,6 +30,7 @@ import (
 
 	common_annotations "github.com/openstack-k8s-operators/lib-common/modules/common/annotations"
 	corev1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/core/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/webhook/scope"
 )
 
 // nolint:unused
@@ -163,6 +164,16 @@ func (v *OpenStackControlPlaneCustomValidator) ValidateCreate(ctx context.Contex
 	}
 	openstackcontrolplanelog.Info("Validation for OpenStackControlPlane upon creation", "name", openstackcontrolplane.GetName())
 
+	// Reject the control plane up front if it is being created in a namespace
+	// no operator watches, it would never get reconciled there.
+	if err := scope.ValidateCreate(
+		corev1beta1.GroupVersion.WithResource("openstackcontrolplanes").GroupResource(),
+		openstackcontrolplane.GetName(),
+		openstackcontrolplane.GetNamespace(),
+	); err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateCreate method on the OpenStackControlPlane type
 	return openstackcontrolplane.ValidateCreate(ctx, ctlplaneWebhookClient)
 }
@@ -175,8 +186,16 @@ func (v *OpenStackControlPlaneCustomValidator) ValidateUpdate(ctx context.Contex
 	}
 	openstackcontrolplanelog.Info("Validation for OpenStackControlPlane upon update", "name", openstackcontrolplane.GetName())
 
+	scopeWarnings, err := scope.WarnUpdate(
+		"OpenStackControlPlane", openstackcontrolplane.GetName(), openstackcontrolplane.GetNamespace())
+	if err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateUpdate method on the OpenStackControlPlane type
-	return openstackcontrolplane.ValidateUpdate(ctx, oldObj, ctlplaneWebhookClient)
+	warnings, err := openstackcontrolplane.ValidateUpdate(ctx, oldObj, ctlplaneWebhookClient)
+
+	return append(scopeWarnings, warnings...), err
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type OpenStackControlPlane.

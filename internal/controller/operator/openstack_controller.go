@@ -40,6 +40,7 @@ import (
 	"github.com/go-logr/logr"
 	condition "github.com/openstack-k8s-operators/lib-common/modules/common/condition"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/helper"
+	common_operator "github.com/openstack-k8s-operators/lib-common/modules/common/operator"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/util"
 	operatorv1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/operator/v1beta1"
 	"github.com/openstack-k8s-operators/openstack-operator/internal/operator"
@@ -724,8 +725,44 @@ func (r *OpenStackReconciler) applyServices(ctx context.Context, instance *opera
 	return r.renderAndApply(ctx, instance, data, "services", true)
 }
 
-func (r *OpenStackReconciler) applyOperator(ctx context.Context, instance *operatorv1beta1.OpenStack) error {
-	defaultEnv := []corev1.EnvVar{
+// operatorCacheExtraNamespaces lists namespaces an operator has to keep in its
+// cache beyond spec.AllowedNamespaces, because it reads resources there that are
+// not part of an OpenStack deployment at all.
+//
+// A namespace scoped cache turns a read outside its namespaces into an error
+// rather than a NotFound, so leaving these out does not degrade the operator,
+// it breaks it. Every entry needs a reason:
+//
+//   - openstack-baremetal reads the BareMetalHosts it provisions from
+//     OpenStackBaremetalSet.spec.bmhNamespace, which defaults to
+//     openshift-machine-api. A deployment that points bmhNamespace somewhere
+//     else has to add that namespace itself, see the docs.
+//   - telemetry writes the Grafana dashboard ConfigMaps to
+//     openshift-config-managed and reads the cluster signing key from
+//     openshift-service-ca.
+var operatorCacheExtraNamespaces = map[string][]string{
+	operatorv1beta1.OpenStackBaremetalOperatorName: {"openshift-machine-api"},
+	operatorv1beta1.TelemetryOperatorName:          {"openshift-config-managed", "openshift-service-ca"},
+}
+
+// cacheExtraNamespaces returns the value of OPENSTACK_CACHE_EXTRA_NAMESPACES
+// for the given operator: the namespaces it has to keep in its cache beyond the
+// allowed namespaces.
+//
+// Empty when no restriction is configured, the cache is cluster scoped then and
+// there is nothing to widen.
+func cacheExtraNamespaces(instance *operatorv1beta1.OpenStack, operatorName string) string {
+	if len(instance.Spec.AllowedNamespaces) == 0 {
+		return ""
+	}
+
+	return strings.Join(operatorCacheExtraNamespaces[operatorName], ",")
+}
+
+// defaultOperatorEnv returns the environment the deployment of the named
+// operator gets before any per-operator additions and user overrides.
+func defaultOperatorEnv(instance *operatorv1beta1.OpenStack, operatorName string) []corev1.EnvVar {
+	return []corev1.EnvVar{
 		{
 			Name:  "LEASE_DURATION",
 			Value: leaseDuration,
@@ -738,8 +775,33 @@ func (r *OpenStackReconciler) applyOperator(ctx context.Context, instance *opera
 			Name:  "RETRY_PERIOD",
 			Value: retryPeriod,
 		},
+		{
+			// The namespaces this deployment is about. Every operator gets the
+			// same list, so an operator with its own namespace scoped policy,
+			// for example the infra-operator deciding which BGPConfigurations
+			// it may act on, can read it through lib-common
+			// operator.GetAllowedNamespaces rather than carry a variable of
+			// its own. lib-common operator.SetManagerOptions, which every
+			// service operator calls when building its manager, additionally
+			// turns it into the manager cache scope. An empty value keeps the
+			// operator cluster scoped.
+			Name:  common_operator.AllowedNamespacesEnvVar,
+			Value: strings.Join(instance.Spec.AllowedNamespaces, ","),
+		},
+		{
+			// Cache only, and deliberately separate from the list above: these
+			// namespaces are not part of the deployment, the operator just has
+			// to be able to read them. Folding them into the allowed
+			// namespaces would hand them to every policy reading that list,
+			// which for a check guarding a privileged write is the escalation
+			// the check exists to prevent.
+			Name:  common_operator.CacheExtraNamespacesEnvVar,
+			Value: cacheExtraNamespaces(instance, operatorName),
+		},
 	}
+}
 
+func (r *OpenStackReconciler) applyOperator(ctx context.Context, instance *operatorv1beta1.OpenStack) error {
 	relatedImagesEnv := []corev1.EnvVar{}
 	// maps are not sorted in go, make sure to add the images in a sorted way,
 	// otherwise the env vars content will change regularly
@@ -772,7 +834,7 @@ func (r *OpenStackReconciler) applyOperator(ctx context.Context, instance *opera
 					Replicas: ptr.To(operatorv1beta1.ReplicasEnabled),
 					Manager: operator.Container{
 						Image: *img,
-						Env:   defaultEnv,
+						Env:   defaultOperatorEnv(instance, op.Name),
 						Resources: operator.Resource{
 							Limits: &operator.ResourceList{
 								CPU:    operatorv1beta1.DefaultManagerCPULimit.String(),

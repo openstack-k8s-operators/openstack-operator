@@ -178,6 +178,24 @@ type OpenStackSpec struct {
 	// +listMapKey=name
 	// OperatorOverrides - list of OperatorSpec which allows to customize operator deployments
 	OperatorOverrides []OperatorSpec `json:"operatorOverrides"`
+
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +listType=set
+	// AllowedNamespaces - the namespaces this OpenStack deployment occupies. An
+	// OpenStackControlPlane, and the data plane resources belonging to it, may only be
+	// created in one of them.
+	// The list is passed to every service operator as OPENSTACK_ALLOWED_NAMESPACES, so it
+	// is set once here rather than per operator. Operators limit their caches, and with
+	// that their watches and reconciliation, to these namespaces plus the one they run in
+	// themselves, and an operator with a further namespace scoped policy of its own reads
+	// the same list.
+	// Changing this list restarts the service operator deployments.
+	// An empty list, the default, keeps every operator cluster scoped.
+	AllowedNamespaces []string `json:"allowedNamespaces,omitempty"`
 }
 
 // OperatorSpec - customization for the operator deployment

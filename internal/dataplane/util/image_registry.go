@@ -12,7 +12,6 @@ import (
 	mc "github.com/openshift/api/machineconfiguration/v1"
 	ocpicsp "github.com/openshift/api/operator/v1alpha1"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/helper"
-	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8s_errors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -248,6 +247,9 @@ const (
 	clusterImagePolicyV1Alpha1     = "v1alpha1"
 	publicKeyRootOfTrustPolicyType = "PublicKey"
 	remapIdentityMatchPolicy       = "RemapIdentity"
+	// openshiftConfigNamespace - namespace holding the ConfigMap referenced by
+	// image.config.openshift.io/cluster .spec.additionalTrustedCA.
+	openshiftConfigNamespace = "openshift-config"
 )
 
 func normalizeImageScope(scope string) string {
@@ -499,16 +501,19 @@ func GetMirrorRegistryCACerts(ctx context.Context, helper *helper.Helper) (map[s
 		return nil, nil
 	}
 
-	caConfigMap := &corev1.ConfigMap{}
-	if err := helper.GetClient().Get(ctx, types.NamespacedName{
-		Name:      imageConfig.Spec.AdditionalTrustedCA.Name,
-		Namespace: "openshift-config",
-	}, caConfigMap); err != nil {
+	// Read through the typed client rather than the manager cache. The
+	// openshift-config namespace is never one of the OpenStack target
+	// namespaces, so a cached read would fail outright once the operator is
+	// restricted to a namespace set, instead of returning NotFound.
+	caConfigMap, err := helper.GetKClient().CoreV1().
+		ConfigMaps(openshiftConfigNamespace).
+		Get(ctx, imageConfig.Spec.AdditionalTrustedCA.Name, metav1.GetOptions{})
+	if err != nil {
 		if k8s_errors.IsNotFound(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("failed to get ConfigMap %s in openshift-config: %w",
-			imageConfig.Spec.AdditionalTrustedCA.Name, err)
+		return nil, fmt.Errorf("failed to get ConfigMap %s in %s: %w",
+			imageConfig.Spec.AdditionalTrustedCA.Name, openshiftConfigNamespace, err)
 	}
 
 	return caConfigMap.Data, nil
