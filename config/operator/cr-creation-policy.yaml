@@ -41,19 +41,16 @@ spec:
     expression: "has(object.metadata.namespace) ? object.metadata.namespace : ''"
   validations:
   - expression: >-
-      (request.userInfo.username.startsWith('system:serviceaccount:{{ .OperatorNamespace }}:') &&
-        request.userInfo.username.endsWith('-operator-controller-manager')) ||
       authorizer.group('operator.openstack.org').resource('trusted-requesters')
         .namespace(variables.ns).check('create').allowed() ||
       authorizer.group('security.openshift.io').resource('securitycontextconstraints')
         .namespace(variables.ns).name('privileged').check('use').allowed()
     message: >-
       creating this resource or changing its spec is only allowed for trusted
-      requesters: a cluster admin can bind the trusted-requester ClusterRole
-      (config/rbac/trusted_requester_role.yaml, grants create on
-      operator.openstack.org/trusted-requesters) to the user in this namespace
-      with a RoleBinding, or use a user that may use the privileged
-      SecurityContextConstraint
+      requesters: a cluster admin can bind the openstack-operator-trusted-requester
+      ClusterRole (grants create on operator.openstack.org/trusted-requesters) to
+      the user in this namespace with a RoleBinding, or use a user that may use the
+      privileged SecurityContextConstraint
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -52,4 +52,4 @@ jobs:
 
     - name: Fail if the generated CR creation policy or role are out of date
       run: |
-        git diff --quiet bindata/operator/cr-creation-policy.yaml config/rbac/trusted_requester_role.yaml config/rbac/kustomization.yaml
+        git diff --quiet bindata/operator/cr-creation-policy.yaml config/rbac/trusted_requester_role.yaml config/rbac/kustomization.yaml config/operator/bundle-rbac

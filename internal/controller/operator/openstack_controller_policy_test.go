@@ -109,7 +109,7 @@ func noMatchVAP() error {
 
 // applyOperatorMode runs the real applyOperator (real bindata/operator) against a fake client
 // built with funcs and returns the instance (with conditions), the client and the error.
-func applyOperatorMode(t *testing.T, mode string, funcs interceptor.Funcs) (*operatorv1beta1.OpenStack, client.Client, error) {
+func applyOperatorMode(t *testing.T, mode operatorv1beta1.CRCreationPolicyMode, funcs interceptor.Funcs) (*operatorv1beta1.OpenStack, client.Client, error) {
 	t.Helper()
 	t.Setenv("BASE_BINDATA", "../../../bindata")
 	old := envRelatedOperatorImages
@@ -130,7 +130,7 @@ func operatorDeploymentsApplied(c client.Client) bool {
 }
 
 func TestApplyOperatorPolicyAPINotServed(t *testing.T) {
-	for _, mode := range []string{"", operatorv1beta1.CRCreationPolicyEnforce, operatorv1beta1.CRCreationPolicyWarn, operatorv1beta1.CRCreationPolicyOff} {
+	for _, mode := range []operatorv1beta1.CRCreationPolicyMode{"", operatorv1beta1.CRCreationPolicyEnforce, operatorv1beta1.CRCreationPolicyWarn, operatorv1beta1.CRCreationPolicyOff} {
 		g := NewWithT(t)
 		// a pkg/errors wrapped no-match must be recognised too (ApplyObject wraps)
 		instance, c, err := applyOperatorMode(t, mode, failKinds(isPolicyKind, noMatchVAP()))
@@ -153,7 +153,7 @@ func TestApplyOperatorPolicyAPINotServed(t *testing.T) {
 
 func TestApplyOperatorOtherErrorsStillFail(t *testing.T) {
 	boom := errors.New("boom")
-	for _, mode := range []string{operatorv1beta1.CRCreationPolicyEnforce, operatorv1beta1.CRCreationPolicyOff} {
+	for _, mode := range []operatorv1beta1.CRCreationPolicyMode{operatorv1beta1.CRCreationPolicyEnforce, operatorv1beta1.CRCreationPolicyOff} {
 		g := NewWithT(t)
 		instance, c, err := applyOperatorMode(t, mode, failKinds(isPolicyKind, boom))
 		g.Expect(err).To(HaveOccurred(), mode)
@@ -213,7 +213,7 @@ func TestApplyOperatorOtherErrorsStillFail(t *testing.T) {
 }
 
 func TestApplyOperatorPolicyCondition(t *testing.T) {
-	for mode, want := range map[string]string{
+	for mode, want := range map[operatorv1beta1.CRCreationPolicyMode]string{
 		"":                                      "mode enforce",
 		operatorv1beta1.CRCreationPolicyEnforce: "mode enforce",
 		operatorv1beta1.CRCreationPolicyWarn:    "mode warn",
@@ -403,7 +403,7 @@ func TestPolicyModeDefaultAgrees(t *testing.T) {
 	g := NewWithT(t)
 	src, err := os.ReadFile("../../../api/operator/v1beta1/openstack_types.go")
 	g.Expect(err).ToNot(HaveOccurred())
-	m := regexp.MustCompile(`\+kubebuilder:default=(\w+)\n(?:\s*//[^\n]*\n)*\s*CRCreationPolicy string`).FindSubmatch(src)
+	m := regexp.MustCompile(`\+kubebuilder:default=(\w+)\n(?:\s*//[^\n]*\n)*\s*CRCreationPolicy CRCreationPolicyMode`).FindSubmatch(src)
 	g.Expect(m).ToNot(BeNil(), "default marker of CRCreationPolicy not found")
 	got := map[string]string{"go marker": string(m[1])}
 
@@ -433,7 +433,7 @@ func TestPolicyModeDefaultAgrees(t *testing.T) {
 		got[f] = crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties.Spec.Properties.CRCreationPolicy.Default
 	}
 	for k, v := range got {
-		g.Expect(v).To(Equal(operatorv1beta1.CRCreationPolicyEnforce), k)
+		g.Expect(v).To(Equal(string(operatorv1beta1.CRCreationPolicyEnforce)), k)
 	}
 }
 
@@ -481,7 +481,7 @@ func TestReconcileInitsPolicyCondition(t *testing.T) {
 	g.Expect(cond.Status).To(Equal(corev1.ConditionUnknown))
 }
 
-func osInstance(ns, name, mode string, finalizer bool, age time.Duration) *operatorv1beta1.OpenStack {
+func osInstance(ns, name string, mode operatorv1beta1.CRCreationPolicyMode, finalizer bool, age time.Duration) *operatorv1beta1.OpenStack {
 	o := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{
 		Name: name, Namespace: ns, CreationTimestamp: metav1.NewTime(time.Now().Add(-age))}}
 	o.Spec.CRCreationPolicy = mode

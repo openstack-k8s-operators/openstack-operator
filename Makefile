@@ -48,18 +48,20 @@ ifeq ($(USE_IMAGE_DIGESTS), true)
 	BUNDLE_GEN_FLAGS += --use-image-digests
 endif
 
-# EXTRA_SERVICE_ACCOUNTS are the sub-operator SAs synced into
-# config/operator/bundle-rbac by hack/sync-bindata.sh. They have no Deployment in
-# the bundle input (the meta operator creates the sub-operator Deployments at
-# runtime), so operator-sdk would otherwise emit their RBAC as standalone bundle
-# objects that OLM does not reconcile on upgrade. Passing them as extra service
-# accounts folds their RBAC into the CSV install strategy so OLM owns and
-# reconciles the SAs on every CSV transition.
+# EXTRA_SERVICE_ACCOUNTS are the runtime-deployed operator SAs:
+# openstack-operator-controller-manager (from config/rbac) plus the sub-operator
+# SAs synced into config/operator/bundle-rbac by hack/sync-bindata.sh. None of
+# them have a Deployment in the bundle input (the init controller creates their
+# Deployments at runtime), so operator-sdk would otherwise emit their RBAC as
+# standalone bundle objects that OLM does not reconcile on upgrade. Passing them
+# as extra service accounts folds their RBAC into the CSV install strategy so
+# OLM owns and reconciles the SAs and their permissions (including
+# operator.openstack.org/trusted-requesters) on every CSV transition.
 # Use deferred (=) expansion and defer the flag decision to $(if ...) so the list
 # is computed when the bundle recipe runs, not at parse time. This keeps a
 # combined `make bindata bundle` correct: bindata may add/rename SA files, and
 # bundle must see the updated set.
-EXTRA_SERVICE_ACCOUNTS = $(shell grep -h '^  name:' config/operator/bundle-rbac/*-serviceaccount.yaml 2>/dev/null | awk '{print $$2}' | paste -sd,)
+EXTRA_SERVICE_ACCOUNTS = $(shell { echo openstack-operator-controller-manager; grep -h '^  name:' config/operator/bundle-rbac/*-serviceaccount.yaml 2>/dev/null | awk '{print $$2}'; } | paste -sd,)
 BUNDLE_GEN_FLAGS += $(if $(EXTRA_SERVICE_ACCOUNTS),--extra-service-accounts $(EXTRA_SERVICE_ACCOUNTS))
 
 # REPLACES is the previous version that this version replaces (for OLM upgrades)
@@ -159,12 +161,15 @@ help: ## Display this help.
 # I did split out the rbac for both binaries so we can use separate roles
 # NOTE: we generate the OpenStackControlplane CR in a separate step to avoid the CRD descriptions
 # which increase the size greatly and may ultimately cause issues with CR upgrades
+# Keep the manager-role controller paths below in sync when adding a new controller domain;
+# internal/controller/operator is excluded on purpose so init-controller-only RBAC
+# (such as ValidatingAdmissionPolicy write access) does not leak into config/rbac/role.yaml.
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	mkdir -p config/operator/rbac && \
 	$(CONTROLLER_GEN) crd$(CRDDESC_OTHER) output:crd:artifacts:config=config/crd/bases webhook paths="./..." && \
 	$(CONTROLLER_GEN) crd$(CRDDESC_CORE) output:crd:artifacts:config=config/crd/bases paths="./api/core/..." && \
-	$(CONTROLLER_GEN) rbac:roleName=manager-role paths="{./api/client/...,./api/core/...,./api/dataplane/...,./internal/controller/client/...,./internal/controller/core/...,./internal/controller/dataplane/...,./internal/...}" output:dir=config/rbac && \
+	$(CONTROLLER_GEN) rbac:roleName=manager-role paths="{./api/assistant/...,./api/backup/...,./api/client/...,./api/core/...,./api/dataplane/...,./internal/controller/assistant/...,./internal/controller/backup/...,./internal/controller/client/...,./internal/controller/core/...,./internal/controller/dataplane/...}" output:dir=config/rbac && \
 	$(CONTROLLER_GEN) rbac:roleName=operator-role paths="./internal/controller/operator/..." paths="./api/operator/..." output:dir=config/operator/rbac && \
 	rm -f api/bases/* && cp -a config/crd/bases api/
 
@@ -426,6 +431,20 @@ ifneq ($(REPLACES),)
 	sed -i "/^  name: openstack-operator.v$(VERSION)/a\  replaces: $(REPLACES)" bundle/manifests/openstack-operator.clusterserviceversion.yaml
 endif
 	$(OPERATOR_SDK) bundle validate ./bundle
+	@echo "Verifying CSV clusterPermissions grant trusted-requesters to every extra service account"
+	@for sa in $$(echo "$(EXTRA_SERVICE_ACCOUNTS)" | tr ',' ' '); do \
+		awk -v sa="$$sa" ' \
+			/^      clusterPermissions:/ { in_cp=1; next } \
+			in_cp && /^      [a-zA-Z]/ { in_cp=0 } \
+			in_cp && /^      - rules:/ { in_entry=1; has_tr=0; next } \
+			in_entry && /- trusted-requesters$$/ { has_tr=1 } \
+			in_entry && /^        serviceAccountName:/ { \
+				if ($$2 == sa && has_tr) found=1; \
+				in_entry=0; \
+			} \
+			END { exit(found ? 0 : 1) }' bundle/manifests/openstack-operator.clusterserviceversion.yaml || \
+			{ echo "ERROR: CSV clusterPermissions missing trusted-requesters for SA $$sa" >&2; exit 1; }; \
+	done
 
 .PHONY: bundle-build
 bundle-build: bundle ## Build the bundle image.

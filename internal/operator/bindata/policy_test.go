@@ -32,10 +32,14 @@ import (
 )
 
 const (
-	templateFile = "../../../config/operator/cr-creation-policy.yaml"
-	policyFile   = "../../../bindata/operator/cr-creation-policy.yaml"
-	roleFile     = "../../../config/rbac/trusted_requester_role.yaml"
-	crdsGlob     = "../../../bindata/crds/*.yaml"
+	templateFile      = "../../../config/operator/cr-creation-policy.yaml"
+	policyFile        = "../../../bindata/operator/cr-creation-policy.yaml"
+	roleFile          = "../../../config/rbac/trusted_requester_role.yaml"
+	managerRoleFile   = "../../../config/rbac/role.yaml"
+	initRoleFile      = "../../../config/operator/rbac/role.yaml"
+	bundleManagerGlob = "../../../config/operator/bundle-rbac/*-manager-role.yaml"
+	cinderManagerRole = "../../../config/operator/bundle-rbac/cinder-operator-manager-role.yaml"
+	crdsGlob          = "../../../bindata/crds/*.yaml"
 	// OLM owned, not in bindata/crds, but guarded too (see hack/gen-cr-guard.sh)
 	openstackCRD = "../../../config/crd/bases/operator.openstack.org_openstacks.yaml"
 )
@@ -113,7 +117,7 @@ func renderedPolicyWith(t *testing.T, actions string) []*uns.Unstructured {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	if err := template.Must(template.New("p").Parse(string(raw))).Execute(&b, map[string]string{"OperatorNamespace": "openstack-operators", "CRCreationPolicyActions": actions}); err != nil {
+	if err := template.Must(template.New("p").Parse(string(raw))).Execute(&b, map[string]string{"CRCreationPolicyActions": actions}); err != nil {
 		t.Fatal(err)
 	}
 	return decodeAll(t, b.Bytes())
@@ -180,9 +184,9 @@ func scope(cluster bool) apiextensionsv1.ResourceScope {
 	return apiextensionsv1.NamespaceScoped
 }
 
-func loadRole(t *testing.T) *rbacv1.ClusterRole {
+func loadClusterRole(t *testing.T, path string) *rbacv1.ClusterRole {
 	t.Helper()
-	raw, err := os.ReadFile(roleFile)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +195,28 @@ func loadRole(t *testing.T) *rbacv1.ClusterRole {
 		t.Fatal(err)
 	}
 	return role
+}
+
+func loadRole(t *testing.T) *rbacv1.ClusterRole {
+	t.Helper()
+	return loadClusterRole(t, roleFile)
+}
+
+func hasRule(role *rbacv1.ClusterRole, group, resource, verb string) bool {
+	contains := func(list []string, target string) bool {
+		for _, v := range list {
+			if v == target || v == "*" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range role.Rules {
+		if contains(r.APIGroups, group) && contains(r.Resources, resource) && contains(r.Verbs, verb) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestGeneratedGuardFiles checks that the committed policy and role carry
@@ -255,6 +281,85 @@ func TestGeneratedGuardFiles(t *testing.T) {
 	}
 	if len(role.Labels) != 0 {
 		t.Errorf("trusted requester role must not carry labels (OLM aggregation): %v", role.Labels)
+	}
+
+	// Sub-operator manager roles and openstack-operator manager-role must grant create on
+	// operator.openstack.org/trusted-requesters so operator SAs pass the policy via RBAC.
+	bundleRoles, err := filepath.Glob(bundleManagerGlob)
+	if err != nil || len(bundleRoles) == 0 {
+		t.Fatalf("no bundle manager roles found: %v", err)
+	}
+	for _, path := range bundleRoles {
+		if !hasRule(loadClusterRole(t, path), createOnlyGroup, "trusted-requesters", "create") {
+			t.Errorf("%s does not grant create on %s/trusted-requesters, run hack/gen-cr-guard.sh", path, createOnlyGroup)
+		}
+	}
+	mgrRole := loadClusterRole(t, managerRoleFile)
+	if !hasRule(mgrRole, createOnlyGroup, "trusted-requesters", "create") {
+		t.Errorf("%s does not grant create on %s/trusted-requesters, run make manifests", managerRoleFile, createOnlyGroup)
+	}
+	// Only the init controller manages ValidatingAdmissionPolicy resources; openstack-operator-controller-manager must not.
+	for _, res := range []string{"validatingadmissionpolicies", "validatingadmissionpolicybindings"} {
+		if hasRule(mgrRole, "admissionregistration.k8s.io", res, "create") || hasRule(mgrRole, "admissionregistration.k8s.io", res, "delete") {
+			t.Errorf("%s must not grant write access on admissionregistration.k8s.io/%s", managerRoleFile, res)
+		}
+		if !hasRule(loadClusterRole(t, initRoleFile), "admissionregistration.k8s.io", res, "create") {
+			t.Errorf("%s must grant create on admissionregistration.k8s.io/%s", initRoleFile, res)
+		}
+	}
+}
+
+// TestMakefileCoversManagerRBACControllers ensures every internal/controller/<domain>
+// package that defines +kubebuilder:rbac markers (except the init controller under
+// internal/controller/operator) is listed in Makefile's manager-role generation paths.
+func TestMakefileCoversManagerRBACControllers(t *testing.T) {
+	makefile, err := os.ReadFile("../../../Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mgrLine string
+	for _, line := range strings.Split(string(makefile), "\n") {
+		if strings.Contains(line, "rbac:roleName=manager-role") {
+			mgrLine = line
+			break
+		}
+	}
+	if mgrLine == "" {
+		t.Fatal("manager-role controller-gen line not found in Makefile")
+	}
+	if strings.Contains(mgrLine, "./internal/controller/operator/") || strings.Contains(mgrLine, "./internal/...") {
+		t.Errorf("Makefile manager-role paths must not include internal/controller/operator or ./internal/...: %s", mgrLine)
+	}
+	entries, err := os.ReadDir("../../../internal/controller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == "operator" {
+			continue
+		}
+		dir := filepath.Join("../../../internal/controller", e.Name())
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasMarker := false
+		for _, f := range files {
+			raw, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "+kubebuilder:rbac:") {
+				hasMarker = true
+				break
+			}
+		}
+		if hasMarker {
+			want := "./internal/controller/" + e.Name() + "/..."
+			if !strings.Contains(mgrLine, want) {
+				t.Errorf("internal/controller/%s has +kubebuilder:rbac markers but %q is missing from Makefile manager-role paths", e.Name(), want)
+			}
+		}
 	}
 }
 
@@ -458,6 +563,22 @@ func TestCRCreationPolicy(t *testing.T) {
 		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "scc"},
 		Subjects:   []rbacv1.Subject{{APIGroup: "rbac.authorization.k8s.io", Kind: "User", Name: "scc-user"}},
 	}))
+	// Operator controller-manager SAs pass the policy through their real generated ClusterRoles
+	// (granting create on operator.openstack.org/trusted-requesters), not username pattern matching.
+	for _, op := range []struct {
+		rolePath, sa string
+	}{
+		{cinderManagerRole, "cinder-operator-controller-manager"},
+		{managerRoleFile, "openstack-operator-controller-manager"},
+	} {
+		r := loadClusterRole(t, op.rolePath)
+		must(admin.Create(ctx, r))
+		must(admin.Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: r.Name},
+			RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: r.Name},
+			Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: op.sa, Namespace: "openstack-operators"}},
+		}))
+	}
 
 	cr := func(group, kind, ns, name string) *uns.Unstructured {
 		o := &uns.Unstructured{}
@@ -499,6 +620,7 @@ func TestCRCreationPolicy(t *testing.T) {
 		{"tenant CR of an unrelated group", as("tenant", "crs-users"), "unrelated.example.com", "Thing", "a", false},
 		{"operator namespace SA", as(opSA, "crs-users"), "cinder.openstack.org", "Cinder", "a", false},
 		{"openstack-operator SA", as(opNS+"openstack-operator-controller-manager", "crs-users"), "cinder.openstack.org", "Cinder", "a", false},
+		{"unbound SA in operator namespace with operator suffix", as(opNS+"rogue-operator-controller-manager", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
 		{"default SA of the operator namespace", as(opNS+"default", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
 		{"builder SA of the operator namespace", as(opNS+"builder", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
 		{"init controller SA creates no CRs", as(opNS+"openstack-operator-controller-init", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},

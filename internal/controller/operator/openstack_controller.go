@@ -1221,7 +1221,7 @@ const crCreationPolicyName = "openstack-cr-creation"
 
 // crCreationPolicyActions returns the validationActions of the binding for a mode;
 // an empty (not defaulted) mode is enforce.
-func crCreationPolicyActions(mode string) string {
+func crCreationPolicyActions(mode operatorv1beta1.CRCreationPolicyMode) string {
 	if mode == operatorv1beta1.CRCreationPolicyWarn {
 		return "Warn, Audit"
 	}

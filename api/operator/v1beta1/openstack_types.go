@@ -186,17 +186,20 @@ type OpenStackSpec struct {
 	// the spec of the CRs of the openstack-k8s-operators API groups. "enforce" rejects requests
 	// of untrusted requesters, "warn" lets them through but returns a warning and records an
 	// audit annotation, "off" removes the policy and its binding.
-	CRCreationPolicy string `json:"crCreationPolicy,omitempty"`
+	CRCreationPolicy CRCreationPolicyMode `json:"crCreationPolicy,omitempty"`
 }
+
+// CRCreationPolicyMode defines the mode of the CR creation admission policy (OpenStackSpec.CRCreationPolicy)
+type CRCreationPolicyMode string
 
 // Modes of the CR creation policy (OpenStackSpec.CRCreationPolicy)
 const (
 	// CRCreationPolicyOff - the policy and its binding are not applied (and deleted if present)
-	CRCreationPolicyOff = "off"
+	CRCreationPolicyOff CRCreationPolicyMode = "off"
 	// CRCreationPolicyWarn - the binding uses validationActions [Warn, Audit]
-	CRCreationPolicyWarn = "warn"
+	CRCreationPolicyWarn CRCreationPolicyMode = "warn"
 	// CRCreationPolicyEnforce - the binding uses validationActions [Deny]
-	CRCreationPolicyEnforce = "enforce"
+	CRCreationPolicyEnforce CRCreationPolicyMode = "enforce"
 )
 
 // OperatorSpec - customization for the operator deployment

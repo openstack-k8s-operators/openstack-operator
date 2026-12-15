@@ -2,8 +2,9 @@
 # Generate, from the CRD groups in bindata/crds and the group of the OpenStack CRD
 # (config/crd/bases, OLM owned, not in bindata/crds; policy: CREATE only; sorted, unique):
 #  - bindata/operator/cr-creation-policy.yaml (admission policy the init controller applies)
-#  - config/rbac/trusted_requester_role.yaml (ClusterRole for the kustomize install path;
-#    OLM only installs the CSV's own permissions, so document applying it manually)
+#  - config/rbac/trusted_requester_role.yaml (ClusterRole shipped by both kustomize and OLM bundles)
+#  - trusted-requesters rule in config/operator/bundle-rbac/*-manager-role.yaml so sub-operator
+#    ServiceAccounts pass the policy via RBAC rather than username pattern matching
 # Called by hack/sync-bindata.sh, can be run standalone from any directory.
 set -eo pipefail
 
@@ -85,3 +86,19 @@ EOF_CAT
 # keep the role in the kustomization
 grep -q '^- trusted_requester_role.yaml' config/rbac/kustomization.yaml || \
     sed -i 's|^- metrics_reader_role.yaml|&\n- trusted_requester_role.yaml|' config/rbac/kustomization.yaml
+
+# grant every synced sub-operator manager ClusterRole create on the virtual
+# trusted-requesters resource so sub-operators pass the policy via RBAC
+for ROLE in config/operator/bundle-rbac/*-manager-role.yaml; do
+    [ -f "$ROLE" ] || continue
+    if ! grep -q "^    - ${VIRTUAL_RESOURCE}$" "$ROLE"; then
+        cat >> "$ROLE" <<EOF_CAT
+- apiGroups:
+    - operator.openstack.org
+  resources:
+    - ${VIRTUAL_RESOURCE}
+  verbs:
+    - create
+EOF_CAT
+    fi
+done

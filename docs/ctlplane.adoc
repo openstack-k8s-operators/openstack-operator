@@ -151,26 +151,26 @@ CRs is as powerful as the privileged SCC.
   break-glass; the policy guards the OpenStack CR on CREATE only, so an
   existing instance can always be patched.
 
-A request is allowed when it comes from a `<name>-operator-controller-manager`
-ServiceAccount of the operator namespace, from a user that may use the
-privileged SecurityContextConstraint in the target namespace, or from a user
-that holds `create` on the virtual resource
-`operator.openstack.org/trusted-requesters` in the target namespace. To grant
-the last one, bind the `trusted-requester` ClusterRole
-(`config/rbac/trusted_requester_role.yaml`):
+A request is allowed when the requester holds `create` on the virtual resource
+`operator.openstack.org/trusted-requesters` in the target namespace (which is
+granted to the operator controller-manager ServiceAccounts through their
+ClusterRoles and to `cluster-admin`), or when the requester may use the
+privileged SecurityContextConstraint in the target namespace. To grant trusted
+requester access to a user, group, or ServiceAccount, bind the shipped
+`openstack-operator-trusted-requester` ClusterRole:
 
 [,sh]
 ----
-# a kustomize install already ships it as openstack-operator-trusted-requester;
-# apply it once on an OLM install, where the CSV only installs the operator's own
-# permissions
-oc apply -f config/rbac/trusted_requester_role.yaml
-oc adm policy add-role-to-user trusted-requester <user> -n <control-plane-namespace>
+oc adm policy add-role-to-user openstack-operator-trusted-requester <user> -n <control-plane-namespace>
 ----
 
-Do not bind the trusted-requester role to namespace editors or to groups that
-should not be able to run privileged workloads: it is as powerful as the
-privileged SCC.
+Both kustomize and fresh OLM bundle installs ship the
+`openstack-operator-trusted-requester` ClusterRole. On OLM upgrades, OLM does
+not reconcile standalone bundle ClusterRoles, so if a later release adds a new
+API group, a cluster admin must re-apply `config/rbac/trusted_requester_role.yaml`
+(as `openstack-operator-trusted-requester`) to refresh its group list. Do not
+bind it to namespace editors or to groups that should not be able to run
+privileged workloads: it is as powerful as the privileged SCC.
 
 include::assemblies/prc_configuring-custom-heat-resource-plugins.adoc[leveloffset=+1]
 

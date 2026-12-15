@@ -271,7 +271,7 @@ func TestCRCreationPolicyModes(t *testing.T) {
 		return p == nil, b == nil
 	}
 
-	apply := func(c client.Client, mode string) error {
+	apply := func(c client.Client, mode operatorv1beta1.CRCreationPolicyMode) error {
 		instance := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"}}
 		instance.Spec.CRCreationPolicy = mode
 		data := bindata.MakeRenderData()
@@ -283,7 +283,7 @@ func TestCRCreationPolicyModes(t *testing.T) {
 		return err
 	}
 
-	for mode, want := range map[string][]string{
+	for mode, want := range map[operatorv1beta1.CRCreationPolicyMode][]string{
 		"":                                      {"Deny"}, // field not defaulted: enforce
 		operatorv1beta1.CRCreationPolicyEnforce: {"Deny"},
 		operatorv1beta1.CRCreationPolicyWarn:    {"Warn", "Audit"},
@@ -385,7 +385,7 @@ func TestApplyOperatorAppliesPolicy(t *testing.T) {
 	envRelatedOperatorImages = map[string]*string{operatorv1beta1.OpenStackOperatorName: ptr.To("quay.io/test/openstack-operator:latest")}
 	t.Cleanup(func() { envRelatedOperatorImages = oldImages })
 
-	for mode, want := range map[string][]string{
+	for mode, want := range map[operatorv1beta1.CRCreationPolicyMode][]string{
 		"":                                      {"Deny"},
 		operatorv1beta1.CRCreationPolicyEnforce: {"Deny"},
 		operatorv1beta1.CRCreationPolicyWarn:    {"Warn", "Audit"},
@@ -532,8 +532,8 @@ func TestCRCreationPolicyFieldDefault(t *testing.T) {
 	bad := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "bad", Namespace: ns.Name}}
 	bad.Spec.CRCreationPolicy = "bogus"
 	g.Expect(apierrors.IsInvalid(c.Create(ctx, bad))).To(BeTrue())
-	for _, m := range []string{"off", "warn", "enforce"} {
-		ok := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "m-" + m, Namespace: ns.Name}}
+	for _, m := range []operatorv1beta1.CRCreationPolicyMode{"off", "warn", "enforce"} {
+		ok := &operatorv1beta1.OpenStack{ObjectMeta: metav1.ObjectMeta{Name: "m-" + string(m), Namespace: ns.Name}}
 		ok.Spec.CRCreationPolicy = m
 		g.Expect(c.Create(ctx, ok)).To(Succeed(), m)
 	}
