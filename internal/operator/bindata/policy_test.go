@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -34,7 +35,8 @@ import (
 const (
 	templateFile      = "../../../config/operator/cr-creation-policy.yaml"
 	policyFile        = "../../../bindata/operator/cr-creation-policy.yaml"
-	roleFile          = "../../../config/rbac/trusted_requester_role.yaml"
+	roleFile          = "../../../bindata/operator/trusted-requester-role.yaml"
+	initGrantRoleFile = "../../../config/operator/rbac/trusted_requester_grant_role.yaml"
 	managerRoleFile   = "../../../config/rbac/role.yaml"
 	initRoleFile      = "../../../config/operator/rbac/role.yaml"
 	bundleManagerGlob = "../../../config/operator/bundle-rbac/*-manager-role.yaml"
@@ -276,11 +278,18 @@ func TestGeneratedGuardFiles(t *testing.T) {
 	}
 
 	role := loadRole(t)
+	if role.Name != "openstack-operator-trusted-requester" {
+		t.Errorf("trusted requester role name = %q, want openstack-operator-trusted-requester", role.Name)
+	}
 	if len(role.Rules) != 2 || strings.Join(role.Rules[1].APIGroups, ",") != want {
 		t.Errorf("trusted requester role groups out of date, run hack/gen-cr-guard.sh")
 	}
 	if len(role.Labels) != 0 {
 		t.Errorf("trusted requester role must not carry labels (OLM aggregation): %v", role.Labels)
+	}
+	initGrantRole := loadClusterRole(t, initGrantRoleFile)
+	if !reflect.DeepEqual(initGrantRole.Rules, role.Rules) {
+		t.Errorf("%s rules differ from %s, run hack/gen-cr-guard.sh", initGrantRoleFile, roleFile)
 	}
 
 	// Sub-operator manager roles and openstack-operator manager-role must grant create on
@@ -299,13 +308,23 @@ func TestGeneratedGuardFiles(t *testing.T) {
 		t.Errorf("%s does not grant create on %s/trusted-requesters, run make manifests", managerRoleFile, createOnlyGroup)
 	}
 	// Only the init controller manages ValidatingAdmissionPolicy resources; openstack-operator-controller-manager must not.
+	initRole := loadClusterRole(t, initRoleFile)
 	for _, res := range []string{"validatingadmissionpolicies", "validatingadmissionpolicybindings"} {
 		if hasRule(mgrRole, "admissionregistration.k8s.io", res, "create") || hasRule(mgrRole, "admissionregistration.k8s.io", res, "delete") {
 			t.Errorf("%s must not grant write access on admissionregistration.k8s.io/%s", managerRoleFile, res)
 		}
-		if !hasRule(loadClusterRole(t, initRoleFile), "admissionregistration.k8s.io", res, "create") {
+		if !hasRule(initRole, "admissionregistration.k8s.io", res, "create") {
 			t.Errorf("%s must grant create on admissionregistration.k8s.io/%s", initRoleFile, res)
 		}
+	}
+	// The init controller reconciles openstack-operator-trusted-requester without RBAC escalate.
+	for _, verb := range []string{"create", "get", "update", "delete"} {
+		if !hasRule(initRole, "rbac.authorization.k8s.io", "clusterroles", verb) {
+			t.Errorf("%s must grant %s on rbac.authorization.k8s.io/clusterroles", initRoleFile, verb)
+		}
+	}
+	if hasRule(initRole, "rbac.authorization.k8s.io", "clusterroles", "escalate") {
+		t.Errorf("%s must not grant escalate on rbac.authorization.k8s.io/clusterroles", initRoleFile)
 	}
 }
 
@@ -623,7 +642,7 @@ func TestCRCreationPolicy(t *testing.T) {
 		{"unbound SA in operator namespace with operator suffix", as(opNS+"rogue-operator-controller-manager", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
 		{"default SA of the operator namespace", as(opNS+"default", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
 		{"builder SA of the operator namespace", as(opNS+"builder", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
-		{"init controller SA creates no CRs", as(opNS+"openstack-operator-controller-init", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
+		{"unbound init-like SA creates no CRs", as(opNS+"openstack-operator-controller-init-unbound", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
 		{"SA of another namespace with the operator suffix", as("system:serviceaccount:tenant:cinder-operator-controller-manager", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
 		{"operator suffix without the SA prefix", as("cinder-operator-controller-manager", "crs-users"), "cinder.openstack.org", "Cinder", "a", true},
 		{"tenant OpenStack CR", as("tenant", "crs-users"), "operator.openstack.org", "OpenStack", "a", true},
@@ -806,6 +825,61 @@ func TestCRCreationPolicy(t *testing.T) {
 		}
 		if !tc.wantErr && err != nil {
 			t.Errorf("%s: want it allowed, got %v", tc.name, err)
+		}
+	}
+
+	// Verify against real Kubernetes RBAC privilege-escalation checks that the init controller
+	// (with config/operator/rbac/role.yaml + trusted_requester_grant_role.yaml, and NO escalate)
+	// can create, update, and delete ClusterRole/openstack-operator-trusted-requester, and cannot
+	// modify an unrelated ClusterRole.
+	{
+		initRole := loadClusterRole(t, initRoleFile)
+		initGrantRole := loadClusterRole(t, initGrantRoleFile)
+		must(admin.Create(ctx, initRole))
+		must(admin.Create(ctx, initGrantRole))
+		initSubject := []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: opNS + "openstack-operator-controller-init"}}
+		must(admin.Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "init-operator-role"},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: initRole.Name},
+			Subjects:   initSubject,
+		}))
+		must(admin.Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "init-trusted-requester-grant"},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: initGrantRole.Name},
+			Subjects:   initSubject,
+		}))
+		initClient := as(opNS + "openstack-operator-controller-init")
+
+		// Remove the pre-created role so initClient exercises the real Create path first.
+		must(admin.Delete(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: role.Name}}))
+
+		rawRole, err := os.ReadFile(roleFile)
+		must(err)
+		for _, step := range []string{"create", "update"} {
+			objs := decodeAll(t, rawRole)
+			if len(objs) != 1 {
+				t.Fatalf("want 1 object in %s, got %d", roleFile, len(objs))
+			}
+			if step == "update" {
+				// Mutate existing role (simulating an older release missing a group) and verify ApplyObject refreshes it.
+				existingRole := &rbacv1.ClusterRole{}
+				must(admin.Get(ctx, types.NamespacedName{Name: role.Name}, existingRole))
+				existingRole.Rules[1].APIGroups = existingRole.Rules[1].APIGroups[:1]
+				must(admin.Update(ctx, existingRole))
+			}
+			if err := ApplyObject(ctx, initClient, objs[0]); err != nil {
+				t.Fatalf("init controller %s of %s failed without escalate: %v", step, role.Name, err)
+			}
+		}
+		// Unrelated ClusterRole must not be modifiable by the init controller (resourceNames scoping).
+		other := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "unrelated-role"}}
+		must(admin.Create(ctx, other))
+		if err := initClient.Delete(ctx, other); !apierrors.IsForbidden(err) {
+			t.Errorf("init controller must not be able to delete unrelated ClusterRole, got %v", err)
+		}
+		// Deleting the managed role itself must succeed.
+		if err := initClient.Delete(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: role.Name}}); err != nil {
+			t.Errorf("init controller must be able to delete %s: %v", role.Name, err)
 		}
 	}
 }

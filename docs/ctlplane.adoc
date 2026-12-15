@@ -164,11 +164,9 @@ requester access to a user, group, or ServiceAccount, bind the shipped
 oc adm policy add-role-to-user openstack-operator-trusted-requester <user> -n <control-plane-namespace>
 ----
 
-Both kustomize and fresh OLM bundle installs ship the
-`openstack-operator-trusted-requester` ClusterRole. On OLM upgrades, OLM does
-not reconcile standalone bundle ClusterRoles, so if a later release adds a new
-API group, a cluster admin must re-apply `config/rbac/trusted_requester_role.yaml`
-(as `openstack-operator-trusted-requester`) to refresh its group list. Do not
+The init controller creates and keeps the `openstack-operator-trusted-requester`
+ClusterRole in sync with the installed CRDs on both fresh installs and upgrades
+(OLM and kustomize), and removes it when the OpenStack CR is deleted. Do not
 bind it to namespace editors or to groups that should not be able to run
 privileged workloads: it is as powerful as the privileged SCC.
 

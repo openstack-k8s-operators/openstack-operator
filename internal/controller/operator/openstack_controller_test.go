@@ -31,6 +31,7 @@ import (
 	"github.com/openstack-k8s-operators/openstack-operator/internal/operator/bindata"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,6 +57,7 @@ func newTestScheme(t *testing.T) *runtime.Scheme {
 	g.Expect(operatorv1beta1.AddToScheme(s)).To(Succeed())
 	g.Expect(certmgrv1.AddToScheme(s)).To(Succeed())
 	g.Expect(admissionv1.AddToScheme(s)).To(Succeed())
+	g.Expect(rbacv1.AddToScheme(s)).To(Succeed())
 	return s
 }
 
@@ -454,6 +456,18 @@ func TestDeleteCRCreationPolicyObjectsAttemptsBoth(t *testing.T) {
 	key := client.ObjectKey{Name: crCreationPolicyName}
 	g.Expect(base.Get(ctx, key, &admissionv1.ValidatingAdmissionPolicy{})).To(Succeed())
 	g.Expect(apierrors.IsNotFound(base.Get(ctx, key, &admissionv1.ValidatingAdmissionPolicyBinding{}))).To(BeTrue())
+}
+
+func TestDeleteTrustedRequesterRole(t *testing.T) {
+	ctx := context.Background()
+	g := NewWithT(t)
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: trustedRequesterRoleName}}
+	c := fakeclient.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(role).Build()
+	r := &OpenStackReconciler{Client: c}
+	g.Expect(r.deleteTrustedRequesterRole(ctx)).To(Succeed())
+	g.Expect(apierrors.IsNotFound(c.Get(ctx, client.ObjectKey{Name: trustedRequesterRoleName}, &rbacv1.ClusterRole{}))).To(BeTrue())
+	// deleting again when already absent is a no-op
+	g.Expect(r.deleteTrustedRequesterRole(ctx)).To(Succeed())
 }
 
 func TestPolicyWatchPredicate(t *testing.T) {

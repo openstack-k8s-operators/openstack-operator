@@ -49,6 +49,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -126,6 +127,8 @@ func SetupEnv() {
 //+kubebuilder:rbac:groups=operator.openstack.org,resources=openstacks/finalizers,verbs=update
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=mutatingwebhookconfigurations;validatingwebhookconfigurations,verbs=get;list;watch;create;update;delete;deletecollection
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=create
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames=openstack-operator-trusted-requester,verbs=get;update;delete
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;delete
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete;
@@ -554,8 +557,11 @@ func (r *OpenStackReconciler) reconcileDelete(ctx context.Context, instance *ope
 	Log := r.GetLogger(ctx)
 	Log.Info("Reconciling OpenStack initialization resource delete")
 
-	// the policy and its binding are cluster scoped and would outlive the CR
+	// the policy, its binding, and the trusted-requester role are cluster scoped and would outlive the CR
 	if err := r.deleteCRCreationPolicyObjects(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.deleteTrustedRequesterRole(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -1206,6 +1212,16 @@ func (r *OpenStackReconciler) deleteCRCreationPolicyObjects(ctx context.Context)
 	return utilerrors.NewAggregate(errs)
 }
 
+// deleteTrustedRequesterRole removes the cluster-scoped openstack-operator-trusted-requester
+// ClusterRole when the OpenStack CR is deleted.
+func (r *OpenStackReconciler) deleteTrustedRequesterRole(ctx context.Context) error {
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: trustedRequesterRoleName}}
+	if err := r.Delete(ctx, role); err != nil && !apierrors.IsNotFound(err) {
+		return errors.Wrapf(err, "failed to delete ClusterRole %s", trustedRequesterRoleName)
+	}
+	return nil
+}
+
 const crCreationPolicyMaxErrLen = 256
 
 func truncate(s string, n int) string {
@@ -1218,6 +1234,10 @@ func truncate(s string, n int) string {
 // crCreationPolicyName is the name of the generated ValidatingAdmissionPolicy and its binding
 // (bindata/operator/cr-creation-policy.yaml), which the controller applies, deletes and watches.
 const crCreationPolicyName = "openstack-cr-creation"
+
+// trustedRequesterRoleName is the name of the generated ClusterRole
+// (bindata/operator/trusted-requester-role.yaml), reconciled by the init controller.
+const trustedRequesterRoleName = "openstack-operator-trusted-requester"
 
 // crCreationPolicyActions returns the validationActions of the binding for a mode;
 // an empty (not defaulted) mode is enforce.

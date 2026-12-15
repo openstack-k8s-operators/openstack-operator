@@ -34,6 +34,7 @@ import (
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -129,14 +130,20 @@ func operatorDeploymentsApplied(c client.Client) bool {
 	return c.List(context.Background(), l) == nil && len(l.Items) > 0
 }
 
+func trustedRequesterRoleApplied(c client.Client) bool {
+	r := &rbacv1.ClusterRole{}
+	return c.Get(context.Background(), client.ObjectKey{Name: trustedRequesterRoleName}, r) == nil && len(r.Rules) == 2
+}
+
 func TestApplyOperatorPolicyAPINotServed(t *testing.T) {
 	for _, mode := range []operatorv1beta1.CRCreationPolicyMode{"", operatorv1beta1.CRCreationPolicyEnforce, operatorv1beta1.CRCreationPolicyWarn, operatorv1beta1.CRCreationPolicyOff} {
 		g := NewWithT(t)
 		// a pkg/errors wrapped no-match must be recognised too (ApplyObject wraps)
 		instance, c, err := applyOperatorMode(t, mode, failKinds(isPolicyKind, noMatchVAP()))
 		g.Expect(err).ToNot(HaveOccurred(), mode)
-		// the rest of bindata/operator was still applied
+		// the rest of bindata/operator was still applied (including openstack-operator-trusted-requester)
 		g.Expect(operatorDeploymentsApplied(c)).To(BeTrue(), mode)
+		g.Expect(trustedRequesterRoleApplied(c)).To(BeTrue(), mode)
 		cond := instance.Status.Conditions.Get(operatorv1beta1.CRCreationPolicyReadyCondition)
 		g.Expect(cond).ToNot(BeNil())
 		if mode == operatorv1beta1.CRCreationPolicyOff {
