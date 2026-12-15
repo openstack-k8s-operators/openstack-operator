@@ -240,54 +240,22 @@ func TestDefaultOperatorEnvAllowedNamespaces(t *testing.T) {
 	tests := []struct {
 		name              string
 		allowedNamespaces []string
-		operatorName      string
-		expectAllowed     string
-		expectCacheExtra  string
+		expect            string
 	}{
 		{
 			name:              "no allowed namespaces leaves the operators cluster scoped",
 			allowedNamespaces: nil,
-			operatorName:      operatorv1beta1.KeystoneOperatorName,
-			expectAllowed:     "",
-			expectCacheExtra:  "",
+			expect:            "",
 		},
 		{
 			name:              "a single allowed namespace",
 			allowedNamespaces: []string{"openstack"},
-			operatorName:      operatorv1beta1.KeystoneOperatorName,
-			expectAllowed:     "openstack",
-			expectCacheExtra:  "",
+			expect:            "openstack",
 		},
 		{
 			name:              "multiple allowed namespaces are comma separated",
 			allowedNamespaces: []string{"openstack", "openstack-b", "openstack-c"},
-			operatorName:      operatorv1beta1.KeystoneOperatorName,
-			expectAllowed:     "openstack,openstack-b,openstack-c",
-			expectCacheExtra:  "",
-		},
-		{
-			// The BareMetalHost namespace widens the cache only. It must not
-			// appear in the allowed namespaces, or an operator using that list
-			// to decide what it may act on would inherit it.
-			name:              "the baremetal operator keeps reading BareMetalHosts",
-			allowedNamespaces: []string{"openstack"},
-			operatorName:      operatorv1beta1.OpenStackBaremetalOperatorName,
-			expectAllowed:     "openstack",
-			expectCacheExtra:  "openshift-machine-api",
-		},
-		{
-			name:              "the telemetry operator keeps reading the cluster namespaces it writes dashboards to",
-			allowedNamespaces: []string{"openstack"},
-			operatorName:      operatorv1beta1.TelemetryOperatorName,
-			expectAllowed:     "openstack",
-			expectCacheExtra:  "openshift-config-managed,openshift-service-ca",
-		},
-		{
-			name:              "extras are not set when the operators are cluster scoped",
-			allowedNamespaces: nil,
-			operatorName:      operatorv1beta1.OpenStackBaremetalOperatorName,
-			expectAllowed:     "",
-			expectCacheExtra:  "",
+			expect:            "openstack,openstack-b,openstack-c",
 		},
 	}
 
@@ -300,25 +268,21 @@ func TestDefaultOperatorEnvAllowedNamespaces(t *testing.T) {
 				Spec:       operatorv1beta1.OpenStackSpec{AllowedNamespaces: tt.allowedNamespaces},
 			}
 
-			env := defaultOperatorEnv(instance, tt.operatorName)
-
-			g.Expect(env).To(ContainElement(corev1.EnvVar{
+			g.Expect(defaultOperatorEnv(instance)).To(ContainElement(corev1.EnvVar{
 				Name:  "OPENSTACK_ALLOWED_NAMESPACES",
-				Value: tt.expectAllowed,
-			}))
-			g.Expect(env).To(ContainElement(corev1.EnvVar{
-				Name:  "OPENSTACK_CACHE_EXTRA_NAMESPACES",
-				Value: tt.expectCacheExtra,
+				Value: tt.expect,
 			}))
 		})
 	}
 }
 
-// TestAllowedNamespacesIdenticalForEveryOperator pins the property the single
+// TestDefaultOperatorEnvIsOperatorIndependent pins the property the single
 // variable exists for: the namespaces an OpenStack deployment occupies do not
-// vary by operator, so nobody has to wire a list per operator. Anything an
-// individual operator additionally needs goes to the cache only.
-func TestAllowedNamespacesIdenticalForEveryOperator(t *testing.T) {
+// vary by operator, so nobody has to wire a list per operator. A namespace an
+// individual operator additionally has to cache is declared by that operator
+// through lib-common WithCacheExtraNamespaces, not rendered here, so nothing in
+// this environment may depend on which operator it is for.
+func TestDefaultOperatorEnvIsOperatorIndependent(t *testing.T) {
 	g := NewWithT(t)
 
 	instance := &operatorv1beta1.OpenStack{
@@ -328,16 +292,39 @@ func TestAllowedNamespacesIdenticalForEveryOperator(t *testing.T) {
 		},
 	}
 
+	want := defaultOperatorEnv(instance)
+	g.Expect(want).To(ContainElement(corev1.EnvVar{
+		Name:  "OPENSTACK_ALLOWED_NAMESPACES",
+		Value: "openstack,openstack-b",
+	}))
+
 	for _, op := range operatorv1beta1.OperatorList {
-		env := defaultOperatorEnv(instance, op.Name)
-		g.Expect(env).To(ContainElement(corev1.EnvVar{
-			Name:  "OPENSTACK_ALLOWED_NAMESPACES",
-			Value: "openstack,openstack-b",
-		}), "operator %s", op.Name)
+		g.Expect(defaultOperatorEnv(instance)).To(Equal(want), "operator %s", op.Name)
 	}
 
 	// Rendering every operator must not have mutated the spec.
 	g.Expect(instance.Spec.AllowedNamespaces).To(Equal([]string{"openstack", "openstack-b"}))
+}
+
+// TestDefaultOperatorEnvHasNoCacheExtras guards against the table of other
+// operators' cluster namespaces creeping back in here. Which cluster resources
+// an operator reads is known by that operator alone, so it declares them in its
+// own main; an administrator supplies what only they can know, for example a
+// non-default OpenStackBaremetalSet spec.bmhNamespace, through an
+// operatorOverrides entry.
+func TestDefaultOperatorEnvHasNoCacheExtras(t *testing.T) {
+	g := NewWithT(t)
+
+	instance := &operatorv1beta1.OpenStack{
+		ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"},
+		Spec: operatorv1beta1.OpenStackSpec{
+			AllowedNamespaces: []string{"openstack"},
+		},
+	}
+
+	for _, env := range defaultOperatorEnv(instance) {
+		g.Expect(env.Name).ToNot(Equal("OPENSTACK_CACHE_EXTRA_NAMESPACES"))
+	}
 }
 
 // TestRenderManagersAllowedNamespaces renders the real managers.yaml template to
@@ -360,7 +347,7 @@ func TestRenderManagersAllowedNamespaces(t *testing.T) {
 			Replicas: ptr.To(operatorv1beta1.ReplicasEnabled),
 			Manager: operator.Container{
 				Image: "quay.io/example/keystone-operator:latest",
-				Env:   defaultOperatorEnv(instance, operatorv1beta1.KeystoneOperatorName),
+				Env:   defaultOperatorEnv(instance),
 				Resources: operator.Resource{
 					Limits:   &operator.ResourceList{CPU: "500m", Memory: "512Mi"},
 					Requests: &operator.ResourceList{CPU: "10m", Memory: "256Mi"},

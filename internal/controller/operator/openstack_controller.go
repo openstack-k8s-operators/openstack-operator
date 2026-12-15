@@ -725,43 +725,19 @@ func (r *OpenStackReconciler) applyServices(ctx context.Context, instance *opera
 	return r.renderAndApply(ctx, instance, data, "services", true)
 }
 
-// operatorCacheExtraNamespaces lists namespaces an operator has to keep in its
-// cache beyond spec.AllowedNamespaces, because it reads resources there that are
-// not part of an OpenStack deployment at all.
+// defaultOperatorEnv returns the environment every operator deployment managed
+// by this controller gets before any per-operator additions and user overrides.
 //
-// A namespace scoped cache turns a read outside its namespaces into an error
-// rather than a NotFound, so leaving these out does not degrade the operator,
-// it breaks it. Every entry needs a reason:
-//
-//   - openstack-baremetal reads the BareMetalHosts it provisions from
-//     OpenStackBaremetalSet.spec.bmhNamespace, which defaults to
-//     openshift-machine-api. A deployment that points bmhNamespace somewhere
-//     else has to add that namespace itself, see the docs.
-//   - telemetry writes the Grafana dashboard ConfigMaps to
-//     openshift-config-managed and reads the cluster signing key from
-//     openshift-service-ca.
-var operatorCacheExtraNamespaces = map[string][]string{
-	operatorv1beta1.OpenStackBaremetalOperatorName: {"openshift-machine-api"},
-	operatorv1beta1.TelemetryOperatorName:          {"openshift-config-managed", "openshift-service-ca"},
-}
-
-// cacheExtraNamespaces returns the value of OPENSTACK_CACHE_EXTRA_NAMESPACES
-// for the given operator: the namespaces it has to keep in its cache beyond the
-// allowed namespaces.
-//
-// Empty when no restriction is configured, the cache is cluster scoped then and
-// there is nothing to widen.
-func cacheExtraNamespaces(instance *operatorv1beta1.OpenStack, operatorName string) string {
-	if len(instance.Spec.AllowedNamespaces) == 0 {
-		return ""
-	}
-
-	return strings.Join(operatorCacheExtraNamespaces[operatorName], ",")
-}
-
-// defaultOperatorEnv returns the environment the deployment of the named
-// operator gets before any per-operator additions and user overrides.
-func defaultOperatorEnv(instance *operatorv1beta1.OpenStack, operatorName string) []corev1.EnvVar {
+// Note what is deliberately not here. Some operators also have to cache a
+// namespace that is no part of an OpenStack deployment, for example one holding
+// cluster configuration they read. Which those are is known by the operator
+// that reads them and by nothing else, so each declares its own through the
+// lib-common helper operator.WithCacheExtraNamespaces rather than have this
+// controller carry a table of other operators' internals. A namespace only the
+// administrator can know, such as an OpenStackBaremetalSet spec.bmhNamespace
+// that is not the default, is supplied per operator with an operatorOverrides
+// entry setting OPENSTACK_CACHE_EXTRA_NAMESPACES.
+func defaultOperatorEnv(instance *operatorv1beta1.OpenStack) []corev1.EnvVar {
 	return []corev1.EnvVar{
 		{
 			Name:  "LEASE_DURATION",
@@ -787,16 +763,6 @@ func defaultOperatorEnv(instance *operatorv1beta1.OpenStack, operatorName string
 			// operator cluster scoped.
 			Name:  common_operator.AllowedNamespacesEnvVar,
 			Value: strings.Join(instance.Spec.AllowedNamespaces, ","),
-		},
-		{
-			// Cache only, and deliberately separate from the list above: these
-			// namespaces are not part of the deployment, the operator just has
-			// to be able to read them. Folding them into the allowed
-			// namespaces would hand them to every policy reading that list,
-			// which for a check guarding a privileged write is the escalation
-			// the check exists to prevent.
-			Name:  common_operator.CacheExtraNamespacesEnvVar,
-			Value: cacheExtraNamespaces(instance, operatorName),
 		},
 	}
 }
@@ -834,7 +800,7 @@ func (r *OpenStackReconciler) applyOperator(ctx context.Context, instance *opera
 					Replicas: ptr.To(operatorv1beta1.ReplicasEnabled),
 					Manager: operator.Container{
 						Image: *img,
-						Env:   defaultOperatorEnv(instance, op.Name),
+						Env:   defaultOperatorEnv(instance),
 						Resources: operator.Resource{
 							Limits: &operator.ResourceList{
 								CPU:    operatorv1beta1.DefaultManagerCPULimit.String(),

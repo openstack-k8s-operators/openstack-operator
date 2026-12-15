@@ -71,33 +71,53 @@ instead.
 == Operators that need to read outside the deployment
 
 Some operators read resources that are not part of an OpenStack deployment at
-all. A namespace scoped cache turns a read outside its namespaces into an error
-rather than a `NotFound`, so the openstack-operator sets a second variable,
-`OPENSTACK_CACHE_EXTRA_NAMESPACES`, for the operators concerned:
+all, for example cluster configuration. A namespace scoped cache turns a read
+outside its namespaces into an error rather than a `NotFound`, so a graceful
+degradation path written around `NotFound` stops running and the operator
+breaks rather than degrades.
 
-|===
-| Operator | Added namespaces | Why
+Which cluster resources an operator reads is known by that operator and by
+nothing else, so each declares its own in its `main`, and openstack-operator
+carries no table of other operators' internals:
 
-| `openstack-baremetal`
-| `openshift-machine-api`
-| The `BareMetalHost` resources it provisions.
+[,go]
+----
+import "github.com/openstack-k8s-operators/lib-common/modules/common/operator"
 
-| `telemetry`
-| `openshift-config-managed`, `openshift-service-ca`
-| The Grafana dashboard ConfigMaps it writes and the cluster signing key it
-  reads.
-|===
+err := operator.SetManagerOptions(&options, setupLog,
+    operator.WithCacheExtraNamespaces("openshift-config-managed", "openshift-service-ca"))
+----
 
-These namespaces widen the manager cache and nothing else. They are
+Those namespaces widen the manager cache and nothing else. They are
 deliberately kept out of `OPENSTACK_ALLOWED_NAMESPACES`, and out of what
 `GetAllowedNamespaces` returns, so that a policy reading the allowed namespaces
 cannot mistake "the operator may look here" for "this namespace is part of the
 deployment" -- which for a check guarding a privileged write would be the
 escalation the check exists to prevent.
 
-If `OpenStackBaremetalSet.spec.bmhNamespace` points somewhere other than
-`openshift-machine-api`, that namespace has to be added as well. Until the
-openstack-operator derives it, add it to `spec.allowedNamespaces`.
+=== Adding a namespace no operator can know
+
+An `OpenStackBaremetalSet.spec.bmhNamespace` that is not the default is set per
+CR, so no operator can know it at startup. Supply it with an
+`operatorOverrides` entry:
+
+[,yaml]
+----
+spec:
+  allowedNamespaces:
+  - openstack
+  operatorOverrides:
+  - name: openstack-baremetal
+    controllerManager:
+      env:
+      - name: OPENSTACK_CACHE_EXTRA_NAMESPACES
+        value: my-bmh-namespace
+----
+
+`OPENSTACK_ALLOWED_NAMESPACES` is overridable the same way on a service
+operator, to narrow one below the namespaces of the deployment. It is reserved
+on the openstack operator itself, which serves the admission webhooks described
+below and would otherwise disagree with the CR.
 
 == Admission validation
 
