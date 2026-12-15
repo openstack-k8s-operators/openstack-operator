@@ -112,7 +112,7 @@ func SetOverrides(opOvr operatorv1beta1.OperatorSpec, op *Operator) {
 		}
 	}
 	if len(opOvr.ControllerManager.Env) > 0 {
-		op.Deployment.Manager.Env = mergeEnvVars(op.Deployment.Manager.Env, opOvr.ControllerManager.Env)
+		op.Deployment.Manager.Env = mergeEnvVars(op.Deployment.Manager.Env, opOvr.ControllerManager.Env, op.Name)
 	}
 	if len(opOvr.Tolerations) > 0 {
 		op.Deployment.Tolerations = mergeTolerations(op.Deployment.Tolerations, opOvr.Tolerations)
@@ -123,10 +123,12 @@ func SetOverrides(opOvr operatorv1beta1.OperatorSpec, op *Operator) {
 // If a custom env var has the same name as a default one, it overrides the default.
 // Otherwise, the custom env var is added to the list.
 //
-// Variables named in ReservedOperatorEnvVars are dropped from the custom set, because
-// the same template that renders the container reads them to decide what to render
-// around it.
-func mergeEnvVars(defaults, custom []corev1.EnvVar) []corev1.EnvVar {
+// Variables reserved for operatorName are dropped from the custom set: those in
+// ReservedOperatorEnvVars because the same template that renders the container reads
+// them to decide what to render around it, and those in
+// ReservedOperatorEnvVarsByOperator because something outside the container is keyed
+// off the value this operator renders.
+func mergeEnvVars(defaults, custom []corev1.EnvVar, operatorName string) []corev1.EnvVar {
 	if len(custom) == 0 {
 		return defaults
 	}
@@ -137,7 +139,7 @@ func mergeEnvVars(defaults, custom []corev1.EnvVar) []corev1.EnvVar {
 
 	// For each custom env var, check if it should override a default one
 	for _, customEnv := range custom {
-		if slices.Contains(operatorv1beta1.ReservedOperatorEnvVars, customEnv.Name) {
+		if operatorv1beta1.IsReservedOperatorEnvVar(operatorName, customEnv.Name) {
 			continue
 		}
 

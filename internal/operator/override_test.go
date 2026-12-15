@@ -634,10 +634,13 @@ func TestMergeEnvVars(t *testing.T) {
 	}
 
 	testCases := []struct {
-		name     string
-		defaults []corev1.EnvVar
-		custom   []corev1.EnvVar
-		expected []corev1.EnvVar
+		name string
+		// operatorName defaults to a service operator, which has nothing
+		// reserved beyond ReservedOperatorEnvVars.
+		operatorName string
+		defaults     []corev1.EnvVar
+		custom       []corev1.EnvVar
+		expected     []corev1.EnvVar
 	}{
 		{
 			name:     "Empty custom env vars should return defaults",
@@ -807,11 +810,79 @@ func TestMergeEnvVars(t *testing.T) {
 				{Name: "LOG_LEVEL", Value: "info"},
 			},
 		},
+		{
+			// The openstack-operator serves the admission webhooks that reject
+			// a control plane outside spec.allowedNamespaces, so letting an
+			// override change its copy would let admission and the CR disagree.
+			name:         "Allowed namespaces are reserved on the openstack-operator",
+			operatorName: operatorv1beta1.OpenStackOperatorName,
+			defaults: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "openstack"},
+			},
+			custom: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "somewhere-else"},
+			},
+			expected: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "openstack"},
+			},
+		},
+		{
+			// Nothing outside the container is keyed off a service operator's
+			// copy, and narrowing one below the namespaces of the deployment is
+			// a legitimate thing to want.
+			name:         "Allowed namespaces stay overridable on a service operator",
+			operatorName: operatorv1beta1.IronicOperatorName,
+			defaults: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "openstack,openstack-b"},
+			},
+			custom: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "openstack"},
+			},
+			expected: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "openstack"},
+			},
+		},
+		{
+			// The cache extras are the escape hatch for a deployment whose
+			// OpenStackBaremetalSet.spec.bmhNamespace is not the default, so
+			// they stay overridable everywhere.
+			name:         "Cache extras stay overridable on the openstack-operator",
+			operatorName: operatorv1beta1.OpenStackOperatorName,
+			defaults: []corev1.EnvVar{
+				{Name: "OPENSTACK_CACHE_EXTRA_NAMESPACES", Value: ""},
+			},
+			custom: []corev1.EnvVar{
+				{Name: "OPENSTACK_CACHE_EXTRA_NAMESPACES", Value: "my-bmh-namespace"},
+			},
+			expected: []corev1.EnvVar{
+				{Name: "OPENSTACK_CACHE_EXTRA_NAMESPACES", Value: "my-bmh-namespace"},
+			},
+		},
+		{
+			name:         "A reserved var on the openstack-operator does not block the rest",
+			operatorName: operatorv1beta1.OpenStackOperatorName,
+			defaults: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "openstack"},
+			},
+			custom: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "somewhere-else"},
+				{Name: "LOG_LEVEL", Value: "debug"},
+			},
+			expected: []corev1.EnvVar{
+				{Name: "OPENSTACK_ALLOWED_NAMESPACES", Value: "openstack"},
+				{Name: "LOG_LEVEL", Value: "debug"},
+			},
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := mergeEnvVars(tc.defaults, tc.custom)
+			operatorName := tc.operatorName
+			if operatorName == "" {
+				operatorName = operatorv1beta1.KeystoneOperatorName
+			}
+
+			result := mergeEnvVars(tc.defaults, tc.custom, operatorName)
 			if !reflect.DeepEqual(result, tc.expected) {
 				t.Errorf("mergeEnvVars() failed:\n got: %+v\nwant: %+v", result, tc.expected)
 			}

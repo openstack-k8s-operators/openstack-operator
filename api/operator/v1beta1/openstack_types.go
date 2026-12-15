@@ -17,6 +17,8 @@ limitations under the License.
 package v1beta1
 
 import (
+	"slices"
+
 	condition "github.com/openstack-k8s-operators/lib-common/modules/common/condition"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -212,6 +214,32 @@ type OperatorSpec struct {
 // an override naming one of them is ignored.
 var ReservedOperatorEnvVars = []string{"ENABLE_WEBHOOKS", "METRICS_CERTS"}
 
+// ReservedOperatorEnvVarsByOperator are environment variables reserved on one
+// operator but overridable on the others, keyed by operator name. An override
+// naming one of them on that operator is ignored.
+//
+// OPENSTACK_ALLOWED_NAMESPACES is reserved on the openstack-operator alone. It
+// is rendered from the OpenStack CR spec.allowedNamespaces, and that pod is
+// both the one scoping its cache to the list and the one serving the admission
+// webhooks that reject an OpenStackControlPlane or OpenStackDataPlaneNodeSet
+// created outside it. An override there would let admission and the CR
+// disagree, so a control plane could be refused in a namespace the CR declares,
+// or admitted into one it does not.
+//
+// Overriding it on a service operator is left available on purpose: narrowing a
+// single operator below the namespaces of the deployment is a legitimate thing
+// to want, and nothing else is keyed off its value.
+var ReservedOperatorEnvVarsByOperator = map[string][]string{
+	OpenStackOperatorName: {"OPENSTACK_ALLOWED_NAMESPACES"},
+}
+
+// IsReservedOperatorEnvVar reports whether an operatorOverrides entry naming
+// envVar on the named operator is ignored.
+func IsReservedOperatorEnvVar(operatorName string, envVar string) bool {
+	return slices.Contains(ReservedOperatorEnvVars, envVar) ||
+		slices.Contains(ReservedOperatorEnvVarsByOperator[operatorName], envVar)
+}
+
 // ContainerSpec - customization for the container spec
 type ContainerSpec struct {
 	// +kubebuilder:validation:Optional
@@ -224,7 +252,9 @@ type ContainerSpec struct {
 	// +listMapKey=name
 	// Env - Environment variables for the container. An entry replaces the variable
 	// this operator sets under the same name, and is added otherwise. ENABLE_WEBHOOKS
-	// and METRICS_CERTS are reserved and an entry naming one of them is ignored.
+	// and METRICS_CERTS are reserved on every operator, and OPENSTACK_ALLOWED_NAMESPACES
+	// is reserved on the openstack operator; an entry naming a reserved variable is
+	// ignored.
 	Env []corev1.EnvVar `json:"env,omitempty"`
 }
 

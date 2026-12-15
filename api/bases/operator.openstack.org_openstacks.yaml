@@ -61,7 +61,9 @@ spec:
                           description: |-
                             Env - Environment variables for the container. An entry replaces the variable
                             this operator sets under the same name, and is added otherwise. ENABLE_WEBHOOKS
-                            and METRICS_CERTS are reserved and an entry naming one of them is ignored.
+                            and METRICS_CERTS are reserved on every operator, and OPENSTACK_ALLOWED_NAMESPACES
+                            is reserved on the openstack operator; an entry naming a reserved variable is
+                            ignored.
                           items:
                             description: EnvVar represents an environment variable
                               present in a Container.
