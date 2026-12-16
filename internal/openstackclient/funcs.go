@@ -14,45 +14,27 @@ limitations under the License.
 package openstackclient
 
 import (
-	"context"
 	"fmt"
 
 	env "github.com/openstack-k8s-operators/lib-common/modules/common/env"
-	"github.com/openstack-k8s-operators/lib-common/modules/common/helper"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/pod"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/tls"
 	"github.com/openstack-k8s-operators/lib-common/modules/users"
 	clientv1 "github.com/openstack-k8s-operators/openstack-operator/api/client/v1beta1"
-	telemetryv1 "github.com/openstack-k8s-operators/telemetry-operator/api/v1beta1"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // ClientPodSpec func
 func ClientPodSpec(
-	ctx context.Context,
 	instance *clientv1.OpenStackClient,
-	helper *helper.Helper,
 	configHash string,
 	mcpTLSSvc *tls.Service,
 ) corev1.PodSpec {
 	envVars := map[string]env.Setter{}
 	envVars["OS_CLOUD"] = env.SetValue("default")
 	envVars["CONFIG_HASH"] = env.SetValue(configHash)
-	envVars["PROMETHEUS_HOST"] = env.SetValue(fmt.Sprintf("%s-prometheus.%s.svc",
-		telemetryv1.DefaultServiceName,
-		instance.Namespace))
-	envVars["PROMETHEUS_PORT"] = env.SetValue(fmt.Sprint(telemetryv1.DefaultPrometheusPort))
-	metricStorage := &telemetryv1.MetricStorage{}
-	err := helper.GetClient().Get(ctx, client.ObjectKey{
-		Namespace: instance.Namespace,
-		Name:      telemetryv1.DefaultServiceName,
-	}, metricStorage)
-	if err == nil && metricStorage.Spec.PrometheusTLS.Enabled() {
-		envVars["PROMETHEUS_CA_CERT"] = env.SetValue(tls.DownstreamTLSCABundlePath)
-	}
 
 	if instance.Spec.Env != nil {
 		for idx := range instance.Spec.Env {
@@ -194,27 +176,10 @@ func ClientPodSpec(
 func MCPConfigYAML(
 	name, namespace, caBundleSecretName string,
 	mcpTLSEnabled bool,
-	metricStorage *telemetryv1.MetricStorage,
 ) string {
 	caCert := ""
 	if caBundleSecretName != "" {
 		caCert = fmt.Sprintf("\n  ca_cert: %s", tls.DownstreamTLSCABundlePath)
-	}
-	prometheusConfig := ""
-	if metricStorage != nil {
-		prometheusCACert := ""
-		if metricStorage.Spec.PrometheusTLS.Enabled() {
-			prometheusCACert = fmt.Sprintf("\n    ca_cert: %s", tls.DownstreamTLSCABundlePath)
-		}
-		prometheusConfig = fmt.Sprintf(`
-  prometheus:
-    host: %s-prometheus.%s.svc
-    port: %d%s`,
-			telemetryv1.DefaultServiceName,
-			namespace,
-			telemetryv1.DefaultPrometheusPort,
-			prometheusCACert,
-		)
 	}
 	mcpTLS := ""
 	if mcpTLSEnabled {
@@ -233,7 +198,7 @@ tls:
 port: 8080
 openstack:
   enabled: true
-  allow_write: false%s%s
+  allow_write: false%s
 openshift:
   enabled: false
 mcp_transport_security:
@@ -242,7 +207,7 @@ mcp_transport_security:
     - "%s"
   allowed_origins:
 %s%s
-`, caCert, prometheusConfig, mcpHost, allowedOrigins, mcpTLS)
+`, caCert, mcpHost, allowedOrigins, mcpTLS)
 }
 
 // MCPCloudsYAML returns a clouds.yaml using the given auth URL for the MCP sidecar.
