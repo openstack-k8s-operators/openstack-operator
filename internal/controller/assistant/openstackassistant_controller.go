@@ -89,7 +89,7 @@ func (r *OpenStackAssistantReconciler) GetLogger(ctx context.Context) logr.Logge
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch
-// +kubebuilder:rbac:groups="networking.k8s.io",resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="networking.k8s.io",resources=networkpolicies,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="discovery.k8s.io",resources=endpointslices,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="rbac.authorization.k8s.io",resources=roles,verbs=get;list;watch;create;update;patch
@@ -206,8 +206,7 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 
 	// Isolate existing pods as well as new deployments, even if endpoint or
-	// configuration discovery below is not yet ready. Never replace a valid
-	// policy with this baseline during subsequent reconciliations.
+	// configuration discovery below is not yet ready.
 	if err := r.ensureInitialNetworkPolicy(ctx, instance); err != nil {
 		instance.Status.Conditions.Set(condition.FalseCondition(
 			assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
@@ -215,17 +214,12 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{}, err
 	}
 
-	egressEnabled := instance.Spec.NetworkPolicy.EgressEnabled()
-	if !egressEnabled {
-		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant network policy mode: %s", instance.Spec.NetworkPolicy.EffectiveMode())
-	}
-
 	// Dependencies can change without changing the Assistant generation. If
 	// reconciliation returns before we can derive the current destinations,
 	// revoke the previous rules even when the existing pod is still running.
 	networkInputsResolved := false
 	defer func() {
-		if !egressEnabled || networkInputsResolved {
+		if networkInputsResolved {
 			return
 		}
 		err := r.applyNetworkPolicy(ctx, instance, openstackassistant.IsolatedNetworkPolicySpec(instance))
@@ -394,15 +388,13 @@ func (r *OpenStackAssistantReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	// Apply the complete egress policy before starting or replacing the pod.
 	networkInputsResolved = true
-	if egressEnabled {
-		if err := r.reconcileNetworkPolicy(ctx, instance, resolvedMCPServers); err != nil {
-			instance.Status.Conditions.Set(condition.FalseCondition(
-				assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
-				condition.ErrorReason, condition.SeverityWarning, "Cannot configure Assistant egress: %s", err))
-			return ctrl.Result{}, err
-		}
-		instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant network policy mode: %s", instance.Spec.NetworkPolicy.EffectiveMode())
+	if err := r.reconcileNetworkPolicy(ctx, instance, resolvedMCPServers); err != nil {
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			assistantv1.OpenStackAssistantNetworkPolicyReadyCondition,
+			condition.ErrorReason, condition.SeverityWarning, "Cannot configure Assistant egress: %s", err))
+		return ctrl.Result{}, err
 	}
+	instance.Status.Conditions.MarkTrue(assistantv1.OpenStackAssistantNetworkPolicyReadyCondition, "Assistant ingress and egress policy applied")
 
 	podSpecHash, err := util.ObjectHash(spec)
 	if err != nil {
@@ -873,16 +865,6 @@ func (r *OpenStackAssistantReconciler) SetupWithManager(
 }
 
 func (r *OpenStackAssistantReconciler) ensureInitialNetworkPolicy(ctx context.Context, instance *assistantv1.OpenStackAssistant) error {
-	if instance.Spec.NetworkPolicy.EffectiveMode() == assistantv1.NetworkPolicyDisabled {
-		policy := &networkingv1.NetworkPolicy{}
-		if err := r.Get(ctx, client.ObjectKeyFromObject(instance), policy); err != nil {
-			return client.IgnoreNotFound(err)
-		}
-		if !metav1.IsControlledBy(policy, instance) {
-			return nil
-		}
-		return client.IgnoreNotFound(r.Delete(ctx, policy, client.Preconditions{UID: &policy.UID, ResourceVersion: &policy.ResourceVersion}))
-	}
 	// Add the policy selector to an existing owned pod during an upgrade, even
 	// when configuration discovery is not ready to reach pod reconciliation.
 	assistantPod := &corev1.Pod{}
@@ -913,7 +895,7 @@ func (r *OpenStackAssistantReconciler) ensureInitialNetworkPolicy(ctx context.Co
 		if !metav1.IsControlledBy(policy, instance) {
 			return fmt.Errorf("NetworkPolicy %s is not owned by this Assistant", instance.Name)
 		}
-		if instance.Spec.NetworkPolicy.EgressEnabled() && policy.Annotations[networkGenerationAnnotation] == strconv.FormatInt(instance.Generation, 10) {
+		if policy.Annotations[networkGenerationAnnotation] == strconv.FormatInt(instance.Generation, 10) {
 			return nil
 		}
 	} else if !k8s_errors.IsNotFound(err) {
@@ -986,9 +968,6 @@ func (r *OpenStackAssistantReconciler) findAssistantsForNetworkChange(ctx contex
 	}
 	requests := make([]reconcile.Request, 0, len(assistants.Items))
 	for _, assistant := range assistants.Items {
-		if !assistant.Spec.NetworkPolicy.EgressEnabled() {
-			continue
-		}
 		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&assistant)})
 	}
 	return requests

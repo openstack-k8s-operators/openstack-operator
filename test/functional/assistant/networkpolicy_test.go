@@ -47,7 +47,6 @@ func policyAssistant() *assistantv1.OpenStackAssistant {
 	return &assistantv1.OpenStackAssistant{
 		ObjectMeta: metav1.ObjectMeta{Name: "assistant", Namespace: "openstack", UID: "assistant-one"},
 		Spec: assistantv1.OpenStackAssistantSpec{
-			NetworkPolicy:   &assistantv1.AssistantNetworkPolicySpec{Mode: assistantv1.NetworkPolicyIngressEgress},
 			LightspeedStack: assistantv1.LightspeedStackSpec{BaseURL: "https://lightspeed-stack.openstack.svc:8443"},
 		},
 	}
@@ -229,7 +228,6 @@ func TestAssistantNetworkPolicyEndpoints(t *testing.T) {
 
 func TestNetworkPolicyLimitsEndpointSources(t *testing.T) {
 	instance := policyAssistant()
-	instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{Mode: assistantv1.NetworkPolicyEgress}
 	instance.Spec.LightspeedStack.BaseURL = "https://192.0.2.20:8443"
 	instance.Spec.LightspeedStack.AdditionalModels = []assistantv1.ModelRef{{Name: "extra", BaseURL: "https://192.0.2.40:443"}}
 	instance.Spec.MCPServers = []assistantv1.MCPServerRef{
@@ -383,9 +381,6 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "assistant-config", Namespace: "openstack"}}
-	if err := k8sClient.Create(ctx, configMap); err != nil {
-		t.Fatal(err)
-	}
 	instance := &assistantv1.OpenStackAssistant{
 		ObjectMeta: metav1.ObjectMeta{Name: "security-test", Namespace: "openstack"},
 		Spec: assistantv1.OpenStackAssistantSpec{
@@ -404,6 +399,22 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A standalone Assistant is isolated before its required ConfigMap exists.
+	g := gomega.NewWithT(t)
+	policy := &networkingv1.NetworkPolicy{}
+	for attempt := 0; attempt < 12; attempt++ {
+		reconcile()
+		if err := k8sClient.Get(ctx, key, policy); err == nil {
+			break
+		}
+	}
+	g.Expect(metav1.IsControlledBy(policy, instance)).To(gomega.BeTrue())
+	g.Expect(policy.Spec.PolicyTypes).To(gomega.ConsistOf(networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress))
+	g.Expect(policy.Spec.Ingress).To(gomega.BeEmpty())
+	g.Expect(policy.Spec.Egress).To(gomega.BeEmpty())
+	g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &corev1.Pod{}))).To(gomega.BeTrue())
+	g.Expect(k8sClient.Create(ctx, configMap)).To(gomega.Succeed())
+
 	pod := &corev1.Pod{}
 	for attempt := 0; attempt < 12; attempt++ {
 		reconcile()
@@ -414,28 +425,15 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 	if pod.UID == "" {
 		t.Fatal("Assistant pod was not created")
 	}
-	policy := &networkingv1.NetworkPolicy{}
-	if err := k8sClient.Get(ctx, key, policy); !apierrors.IsNotFound(err) {
-		t.Fatalf("legacy Assistant without an admission-defaulted mode should have no policy, got %v", err)
-	}
-	setMode := func(mode string) {
-		t.Helper()
-		if err := k8sClient.Get(ctx, key, instance); err != nil {
-			t.Fatal(err)
-		}
-		instance.Spec.NetworkPolicy = &assistantv1.AssistantNetworkPolicySpec{Mode: mode}
-		if err := k8sClient.Update(ctx, instance); err != nil {
-			t.Fatal(err)
-		}
-		reconcile()
-	}
+	g.Expect(k8sClient.Get(ctx, key, policy)).To(gomega.Succeed())
+	g.Expect(policy.Spec.Egress).To(gomega.ContainElement(expectedTCPRule("192.0.2.20/32", 8443)))
+
 	// An existing pod must acquire the selector even while discovery is blocked.
-	g := gomega.NewWithT(t)
 	delete(pod.Labels, "assistant.openstack.org/uid")
 	pod.Labels["keep"] = "me"
 	g.Expect(k8sClient.Update(ctx, pod)).To(gomega.Succeed())
 	g.Expect(k8sClient.Delete(ctx, configMap)).To(gomega.Succeed())
-	setMode(assistantv1.NetworkPolicyIngressEgress)
+	reconcile()
 	g.Expect(k8sClient.Get(ctx, key, policy)).To(gomega.Succeed())
 	g.Expect(metav1.IsControlledBy(policy, instance)).To(gomega.BeTrue())
 	g.Expect(policy.Spec.PolicyTypes).To(gomega.ConsistOf(networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress))
@@ -446,23 +444,9 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 	g.Expect(pod.Labels).To(gomega.HaveKeyWithValue("keep", "me"))
 	configMap = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: configMap.Name, Namespace: configMap.Namespace}}
 	g.Expect(k8sClient.Create(ctx, configMap)).To(gomega.Succeed())
-	for _, tc := range []struct {
-		mode       string
-		directions []networkingv1.PolicyType
-		egress     bool
-	}{
-		{"Egress", []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}, true},
-		{"Ingress", []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, false},
-		{"IngressEgress", []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}, true},
-	} {
-		setMode(tc.mode)
-		if err := k8sClient.Get(ctx, key, policy); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(policy.Spec.PolicyTypes, tc.directions) || len(policy.Spec.Ingress) != 0 || (len(policy.Spec.Egress) > 0) != tc.egress {
-			t.Fatalf("unexpected policy for %s: %#v", tc.mode, policy.Spec)
-		}
-	}
+	reconcile()
+	g.Expect(k8sClient.Get(ctx, key, policy)).To(gomega.Succeed())
+	g.Expect(policy.Spec.Egress).To(gomega.ContainElement(expectedTCPRule("192.0.2.20/32", 8443)))
 	if err := k8sClient.Get(ctx, key, instance); err != nil {
 		t.Fatal(err)
 	}
@@ -509,11 +493,14 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	extraVersion := extra.ResourceVersion
-	setMode("Disabled")
-	if err := k8sClient.Get(ctx, key, policy); !apierrors.IsNotFound(err) {
-		t.Fatalf("expected the managed policy to be removed, got %v", err)
-	}
-	setMode("Egress")
+	originalPolicyUID := policy.UID
+	g.Expect(k8sClient.Delete(ctx, policy)).To(gomega.Succeed())
+	reconcile()
+	g.Expect(k8sClient.Get(ctx, key, policy)).To(gomega.Succeed())
+	g.Expect(policy.UID).NotTo(gomega.Equal(originalPolicyUID))
+	g.Expect(policy.Spec.PolicyTypes).To(gomega.ConsistOf(networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress))
+	g.Expect(policy.Spec.Ingress).To(gomega.BeEmpty())
+	g.Expect(policy.Spec.Egress).To(gomega.ContainElement(expectedTCPRule("192.0.2.20/32", 8443)))
 	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(extra), extra); err != nil || extraVersion != extra.ResourceVersion {
 		t.Fatalf("controller modified the standalone policy: %v", err)
 	}
@@ -571,7 +558,7 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		for _, changed := range []bool{false, true} {
 			if changed {
 				g.Expect(k8sClient.Get(ctx, key, instance)).To(gomega.Succeed())
-				instance.Spec.NetworkPolicy.Mode = assistantv1.NetworkPolicyIngressEgress
+				instance.Spec.LightspeedStack.BaseURL = "https://192.0.2.21:8443"
 				g.Expect(k8sClient.Update(ctx, instance)).To(gomega.Succeed())
 			}
 			// Observe the policy at discovery time, before the error is handled.
@@ -625,11 +612,6 @@ func TestAssistantNetworkPolicyLifecycle(t *testing.T) {
 		g.Expect(apierrors.IsConflict(err)).To(gomega.BeTrue(), "reconcile returned %v", err)
 		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 		g.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("not owned")))
-		g.Expect(k8sClient.Get(ctx, key, instance)).To(gomega.Succeed())
-		instance.Spec.NetworkPolicy.Mode = assistantv1.NetworkPolicyDisabled
-		g.Expect(k8sClient.Update(ctx, instance)).To(gomega.Succeed())
-		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
-		g.Expect(err).NotTo(gomega.HaveOccurred())
 		g.Expect(k8sClient.Get(ctx, key, policy)).To(gomega.Succeed())
 		g.Expect(policy.ResourceVersion).To(gomega.Equal(foreignVersion))
 	})

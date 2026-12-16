@@ -44,19 +44,12 @@ func AssistantPodLabels(instance *assistantv1.OpenStackAssistant) map[string]str
 	}
 }
 
-// IsolatedNetworkPolicySpec denies new connections in each selected direction.
+// IsolatedNetworkPolicySpec selects this Assistant and isolates both directions.
 func IsolatedNetworkPolicySpec(instance *assistantv1.OpenStackAssistant) networkingv1.NetworkPolicySpec {
-	spec := networkingv1.NetworkPolicySpec{
+	return networkingv1.NetworkPolicySpec{
 		PodSelector: metav1.LabelSelector{MatchLabels: AssistantPodLabels(instance)},
+		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
 	}
-	mode := instance.Spec.NetworkPolicy.EffectiveMode()
-	if mode == assistantv1.NetworkPolicyIngress || mode == assistantv1.NetworkPolicyIngressEgress {
-		spec.PolicyTypes = append(spec.PolicyTypes, networkingv1.PolicyTypeIngress)
-	}
-	if instance.Spec.NetworkPolicy.EgressEnabled() {
-		spec.PolicyTypes = append(spec.PolicyTypes, networkingv1.PolicyTypeEgress)
-	}
-	return spec
 }
 
 // ClusterDNSDomain reads the DNS search domains that kubelet sets on the operator pod.
@@ -92,9 +85,6 @@ func AssistantNetworkPolicy(ctx context.Context, reader client.Reader, instance 
 	policy := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace},
 		Spec:       IsolatedNetworkPolicySpec(instance),
-	}
-	if !instance.Spec.NetworkPolicy.EgressEnabled() {
-		return policy, nil
 	}
 	policy.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{dnsEgress()}
 
