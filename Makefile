@@ -62,7 +62,7 @@ endif
 # combined `make bindata bundle` correct: bindata may add/rename SA files, and
 # bundle must see the updated set.
 EXTRA_SERVICE_ACCOUNTS = $(shell { echo openstack-operator-controller-manager; grep -h '^  name:' config/operator/bundle-rbac/*-serviceaccount.yaml 2>/dev/null | awk '{print $$2}'; } | paste -sd,)
-BUNDLE_GEN_FLAGS += $(if $(EXTRA_SERVICE_ACCOUNTS),--extra-service-accounts $(EXTRA_SERVICE_ACCOUNTS))
+override BUNDLE_GEN_FLAGS += $(if $(EXTRA_SERVICE_ACCOUNTS),--extra-service-accounts $(EXTRA_SERVICE_ACCOUNTS))
 
 # REPLACES is the previous version that this version replaces (for OLM upgrades)
 # Example: make bundle REPLACES=openstack-operator.v0.6.0 VERSION=0.6.1
