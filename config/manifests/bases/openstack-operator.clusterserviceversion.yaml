@@ -106,6 +106,28 @@ spec:
       - description: Template - Overrides to use when creating Cinder Resources
         displayName: Template
         path: cinder.template
+      - description: Cyborg - Parameters related to the Cyborg service
+        displayName: Cyborg
+        path: cyborg
+      - description: APIOverride, provides the ability to override the generated manifest
+          of several child resources.
+        displayName: APIOverride
+        path: cyborg.apiOverride
+      - description: TLS - overrides tls parameters for public endpoint
+        displayName: TLS
+        path: cyborg.apiOverride.tls
+      - description: ApplicationCredential allows service-specific overrides of the
+          global AC configuration.
+        displayName: Application Credential
+        path: cyborg.applicationCredential
+      - description: Enabled - Whether Cyborg service should be deployed and managed
+        displayName: Enabled
+        path: cyborg.enabled
+        x-descriptors:
+        - urn:alm:descriptor:com.tectonic.ui:booleanSwitch
+      - description: Template - Overrides to use when creating the Cyborg service
+        displayName: Template
+        path: cyborg.template
       - description: Designate - Parameters related to the Designate service
         displayName: Designate
         path: designate
@@ -494,6 +516,13 @@ spec:
       - description: Telemetry - Parameters related to the OpenStack Telemetry services
         displayName: Telemetry
         path: telemetry
+      - description: AetosOverride, provides the ability to override the generated
+          manifest of several child resources.
+        displayName: Aetos Override
+        path: telemetry.aetosOverride
+      - description: TLS - overrides tls parameters for public endpoint
+        displayName: TLS
+        path: telemetry.aetosOverride.tls
       - description: AlertmanagerOverride, provides the ability to override the generated
           manifest of several child resources.
         displayName: Alertmanager Override
@@ -508,6 +537,10 @@ spec:
       - description: TLS - overrides tls parameters for public endpoint
         displayName: TLS
         path: telemetry.aodhApiOverride.tls
+      - description: ApplicationCredentialAetos allows service-specific overrides
+          of the global AC configuration for Aetos.
+        displayName: Application Credential Aetos
+        path: telemetry.applicationCredentialAetos
       - description: ApplicationCredentialAodh allows service-specific overrides of
           the global AC configuration for Aodh.
         displayName: Application Credential Aodh
@@ -598,6 +631,14 @@ spec:
       - description: Cert - defines details for cert config
         displayName: Cert
         path: tls.podLevel.ovn.cert
+      - description: |-
+          Profile - The TLS security profile the OpenStack services are
+          configured with. "None" (the default) publishes nothing, so the services
+          keep lib-common's built-in defaults. "Inherit" follows whatever the
+          cluster declares on the OpenShift APIServer CR. "Intermediate" and
+          "Modern" pin that profile regardless of what the cluster declares.
+        displayName: Profile
+        path: tls.profile
       - description: Watcher - Parameters related to the Watcher service
         displayName: Watcher
         path: watcher
