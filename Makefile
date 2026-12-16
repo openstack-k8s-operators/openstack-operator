@@ -417,7 +417,7 @@ endif
 endif
 
 .PHONY: bundle
-bundle: manifests kustomize operator-sdk ## Generate bundle manifests and metadata, then validate generated files.
+bundle: manifests kustomize operator-sdk yq ## Generate bundle manifests and metadata, then validate generated files.
 	$(OPERATOR_SDK) generate kustomize manifests -q
 	cd config/operator/deployment/ && \
 	sed -i '/^patches:/,$$d' kustomization.yaml && \
@@ -433,16 +433,7 @@ endif
 	$(OPERATOR_SDK) bundle validate ./bundle
 	@echo "Verifying CSV clusterPermissions grant trusted-requesters to every extra service account"
 	@for sa in $$(echo "$(EXTRA_SERVICE_ACCOUNTS)" | tr ',' ' '); do \
-		awk -v sa="$$sa" ' \
-			/^      clusterPermissions:/ { in_cp=1; next } \
-			in_cp && /^      [a-zA-Z]/ { in_cp=0 } \
-			in_cp && /^      - rules:/ { in_entry=1; has_tr=0; next } \
-			in_entry && /- trusted-requesters$$/ { has_tr=1 } \
-			in_entry && /^        serviceAccountName:/ { \
-				if ($$2 == sa && has_tr) found=1; \
-				in_entry=0; \
-			} \
-			END { exit(found ? 0 : 1) }' bundle/manifests/openstack-operator.clusterserviceversion.yaml || \
+		SA="$$sa" $(LOCALBIN)/yq -e '.spec.install.spec.clusterPermissions[] | select(.serviceAccountName == strenv(SA)) | .rules[] | select((.apiGroups | contains(["operator.openstack.org"])) and (.resources | contains(["trusted-requesters"])) and (.verbs | contains(["create"])))' bundle/manifests/openstack-operator.clusterserviceversion.yaml >/dev/null || \
 			{ echo "ERROR: CSV clusterPermissions missing trusted-requesters for SA $$sa" >&2; exit 1; }; \
 	done
 
