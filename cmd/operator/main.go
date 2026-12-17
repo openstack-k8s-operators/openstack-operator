@@ -235,12 +235,24 @@ func main() {
 	}
 	ctx := ctrl.SetupSignalHandler()
 
+	operatorNamespace := os.Getenv("OPERATOR_NAMESPACE")
+	if operatorNamespace == "" {
+		setupLog.Info("OPERATOR_NAMESPACE not set, OpenStack CRs in all namespaces will be reconciled")
+	}
+
 	if err = (&operatorcontrollers.OpenStackReconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Kclient: kclient,
+		Client:            mgr.GetClient(),
+		Scheme:            mgr.GetScheme(),
+		Kclient:           kclient,
+		OperatorNamespace: operatorNamespace,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "OpenStack")
+		os.Exit(1)
+	}
+
+	// Restrict CREATE of OpenStack CRs to cluster admins (CVE-2026-133354)
+	if err := mgr.Add(operatorcontrollers.NewInitCRPolicyRunnable(mgr.GetClient())); err != nil {
+		setupLog.Error(err, "unable to add the OpenStack init CR admission policy runnable")
 		os.Exit(1)
 	}
 	operatorcontrollers.SetupEnv()
