@@ -16,8 +16,8 @@ require (
 	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261020055343-66a79fe1e289
 	github.com/openstack-k8s-operators/ironic-operator/api v0.6.1-0.20261102201429-a2d3adb923ed
 	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261102201431-697ee743dc30
-	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261001134834-c55d623872db
-	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261001134834-c55d623872db
+	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261218141045-b99401ab97b9
+	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261218141045-b99401ab97b9
 	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261031115929-97d40ccbb2d7
 	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261025095536-4d28a9227d9c
 	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261102201430-9936b1aa2015
@@ -85,7 +85,7 @@ require (
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/openshift/api v3.9.0+incompatible // indirect
-	github.com/openstack-k8s-operators/lib-common/modules/openstack v0.6.1-0.20261001134834-c55d623872db // indirect
+	github.com/openstack-k8s-operators/lib-common/modules/openstack v0.6.1-0.20261218141045-b99401ab97b9 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/prometheus/client_golang v1.22.0 // indirect
 	github.com/prometheus/client_model v0.6.2 // indirect
