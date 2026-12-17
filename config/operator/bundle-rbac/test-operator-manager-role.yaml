@@ -116,3 +116,9 @@ rules:
     - subjectaccessreviews
   verbs:
     - create
+- apiGroups:
+    - operator.openstack.org
+  resources:
+    - trusted-requesters
+  verbs:
+    - create

@@ -14,7 +14,6 @@ rules:
   - configmaps
   - pods
   - secrets
-  - serviceaccounts
   - services
   verbs:
   - create
@@ -47,30 +46,18 @@ rules:
   - ""
   resources:
   - namespaces
-  verbs:
-  - create
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
-  - ""
-  - project.openshift.io
-  resources:
   - projects
   verbs:
   - get
 - apiGroups:
-  - admissionregistration.k8s.io
+  - ""
   resources:
-  - mutatingwebhookconfigurations
-  - validatingwebhookconfigurations
+  - serviceaccounts
   verbs:
   - create
-  - delete
-  - deletecollection
   - get
   - list
+  - patch
   - update
   - watch
 - apiGroups:
@@ -78,11 +65,8 @@ rules:
   resources:
   - customresourcedefinitions
   verbs:
-  - create
-  - delete
   - get
   - list
-  - update
   - watch
 - apiGroups:
   - apps
@@ -93,18 +77,6 @@ rules:
   verbs:
   - get
   - list
-  - watch
-- apiGroups:
-  - apps
-  resources:
-  - deployments
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
   - watch
 - apiGroups:
   - assistant.openstack.org
@@ -588,17 +560,6 @@ rules:
   - update
   - watch
 - apiGroups:
-  - monitoring.coreos.com
-  resources:
-  - servicemonitors
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
   - network.openstack.org
   resources:
   - dnsdata
@@ -703,40 +664,9 @@ rules:
 - apiGroups:
   - operator.openstack.org
   resources:
-  - openstacks
+  - trusted-requesters
   verbs:
   - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - operator.openstack.org
-  resources:
-  - openstacks/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - operator.openstack.org
-  resources:
-  - openstacks/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - operators.coreos.com
-  resources:
-  - clusterserviceversions
-  - installplans
-  - operators
-  - subscriptions
-  verbs:
-  - delete
-  - get
-  - list
 - apiGroups:
   - ovn.openstack.org
   resources:
@@ -763,6 +693,12 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - project.openshift.io
+  resources:
+  - projects
+  verbs:
+  - get
 - apiGroups:
   - rabbitmq.com
   resources:
@@ -792,11 +728,21 @@ rules:
   resources:
   - clusterrolebindings
   - clusterroles
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
   - rolebindings
   - roles
   verbs:
   - create
-  - delete
   - get
   - list
   - patch

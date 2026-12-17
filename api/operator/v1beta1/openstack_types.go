@@ -178,7 +178,29 @@ type OpenStackSpec struct {
 	// +listMapKey=name
 	// OperatorOverrides - list of OperatorSpec which allows to customize operator deployments
 	OperatorOverrides []OperatorSpec `json:"operatorOverrides"`
+
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Enum=off;warn;enforce
+	// +kubebuilder:default=enforce
+	// CRCreationPolicy - mode of the admission policy that restricts who may create or change
+	// the spec of the CRs of the openstack-k8s-operators API groups. "enforce" rejects requests
+	// of untrusted requesters, "warn" lets them through but returns a warning and records an
+	// audit annotation, "off" removes the policy and its binding.
+	CRCreationPolicy CRCreationPolicyMode `json:"crCreationPolicy,omitempty"`
 }
+
+// CRCreationPolicyMode defines the mode of the CR creation admission policy (OpenStackSpec.CRCreationPolicy)
+type CRCreationPolicyMode string
+
+// Modes of the CR creation policy (OpenStackSpec.CRCreationPolicy)
+const (
+	// CRCreationPolicyOff - the policy and its binding are not applied (and deleted if present)
+	CRCreationPolicyOff CRCreationPolicyMode = "off"
+	// CRCreationPolicyWarn - the binding uses validationActions [Warn, Audit]
+	CRCreationPolicyWarn CRCreationPolicyMode = "warn"
+	// CRCreationPolicyEnforce - the binding uses validationActions [Deny]
+	CRCreationPolicyEnforce CRCreationPolicyMode = "enforce"
+)
 
 // OperatorSpec - customization for the operator deployment
 type OperatorSpec struct {

@@ -134,6 +134,42 @@ UnDeploy the controller to the cluster:
 make undeploy
 ----
 
+== Restricting CR creation
+
+The operator applies a ValidatingAdmissionPolicy (`openstack-cr-creation`) that
+restricts who may create, or change the spec of, the CustomResources of the
+openstack-k8s-operators API groups. Service operators create ServiceAccounts
+with elevated SecurityContextConstraints in the namespace of the CR they
+reconcile and run images from the CR spec, so the permission to create these
+CRs is as powerful as the privileged SCC.
+
+`spec.crCreationPolicy` on the OpenStack CR selects the mode:
+
+* `enforce` (default) - untrusted requests are rejected.
+* `warn` - untrusted requests go through with a warning and an audit annotation.
+* `off` - the policy and its binding are removed. Changing this field is the
+  break-glass; the policy guards the OpenStack CR on CREATE only, so an
+  existing instance can always be patched.
+
+A request is allowed when the requester holds `create` on the virtual resource
+`operator.openstack.org/trusted-requesters` in the target namespace (which is
+granted to the operator controller-manager ServiceAccounts through their
+ClusterRoles and to `cluster-admin`), or when the requester may use the
+privileged SecurityContextConstraint in the target namespace. To grant trusted
+requester access to a user, group, or ServiceAccount, bind the shipped
+`openstack-operator-trusted-requester` ClusterRole:
+
+[,sh]
+----
+oc adm policy add-role-to-user openstack-operator-trusted-requester <user> -n <control-plane-namespace>
+----
+
+The init controller creates and keeps the `openstack-operator-trusted-requester`
+ClusterRole in sync with the installed CRDs on both fresh installs and upgrades
+(OLM and kustomize), and removes it when the OpenStack CR is deleted. Do not
+bind it to namespace editors or to groups that should not be able to run
+privileged workloads: it is as powerful as the privileged SCC.
+
 include::assemblies/prc_configuring-custom-heat-resource-plugins.adoc[leveloffset=+1]
 
 include::assemblies/ctlplane_resources.adoc[leveloffset=-1]

@@ -22,6 +22,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -236,9 +237,10 @@ func main() {
 	ctx := ctrl.SetupSignalHandler()
 
 	if err = (&operatorcontrollers.OpenStackReconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Kclient: kclient,
+		Client:            mgr.GetClient(),
+		Scheme:            mgr.GetScheme(),
+		Kclient:           kclient,
+		OperatorNamespace: operatorNamespace(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "OpenStack")
 		os.Exit(1)
@@ -277,4 +279,21 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+// operatorNamespace returns the namespace this controller runs in: the
+// OPERATOR_NAMESPACE env var (downward API), else the service account
+// namespace file. Empty if unknown (e.g. make run-operator); the controller
+// then falls back to a namespace and name aware singleton check.
+func operatorNamespace() string {
+	ns := os.Getenv("OPERATOR_NAMESPACE")
+	if ns == "" {
+		if b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
+			ns = strings.TrimSpace(string(b))
+		}
+	}
+	if ns == "" {
+		setupLog.Info("operator namespace unknown, OpenStack CRs are only restricted to one instance by namespace and name")
+	}
+	return ns
 }
