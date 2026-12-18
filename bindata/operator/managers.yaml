@@ -40,9 +40,8 @@ spec:
         command:
         - /manager
         env:
-{{- range .Deployment.Manager.Env }}
-        - name: {{ .Name }}
-          value: '{{ .Value }}'
+{{- if .Deployment.Manager.Env }}
+{{ toYamlIndent 8 .Deployment.Manager.Env }}
 {{- end }}
         image: {{ .Deployment.Manager.Image }}
         livenessProbe:

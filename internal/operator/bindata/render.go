@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 // RenderData -
@@ -99,6 +100,31 @@ func isEnvVarFalse(envVars []corev1.EnvVar, name string) bool {
 	return true
 }
 
+// toYamlIndent marshals v to YAML and indents every line by indent spaces, so a
+// structure can be embedded in a template at a fixed indentation.
+//
+// Templates should use this rather than writing a field at a time. Hand written
+// fields quote their values with single quotes, which a value containing a quote
+// breaks, and the resulting manifest then fails to parse: the whole directory being
+// rendered is lost, not just the one field. Marshalling also keeps a struct and its
+// template from drifting apart as fields are added.
+func toYamlIndent(indent int, v interface{}) (string, error) {
+	out, err := sigsyaml.Marshal(v)
+	if err != nil {
+		return "", errors.Wrap(err, "failed to marshal value to yaml")
+	}
+
+	prefix := strings.Repeat(" ", indent)
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	for i, line := range lines {
+		if line != "" {
+			lines[i] = prefix + line
+		}
+	}
+
+	return strings.Join(lines, "\n"), nil
+}
+
 // RenderTemplate reads, renders, and attempts to parse a yaml or
 // json file representing one or more k8s api objects
 func RenderTemplate(path string, d *RenderData) ([]*unstructured.Unstructured, error) {
@@ -107,6 +133,7 @@ func RenderTemplate(path string, d *RenderData) ([]*unstructured.Unstructured, e
 		"hasEnvVar":     hasEnvVar,
 		"isEnvVarTrue":  isEnvVarTrue,
 		"isEnvVarFalse": isEnvVarFalse,
+		"toYamlIndent":  toYamlIndent,
 	}
 
 	tmpl := template.New(path).Option("missingkey=error").Funcs(funcMap)
