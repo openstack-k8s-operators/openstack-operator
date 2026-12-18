@@ -241,17 +241,20 @@ func (r *OpenStackReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 				return instanceList.Items[j].CreationTimestamp.After(instanceList.Items[i].CreationTimestamp.Time)
 			})
 		}
-		if instanceList.Items[0].Name != req.Name {
+		if instanceList.Items[0].Name != req.Name || instanceList.Items[0].Namespace != req.Namespace {
 			Log.Info("Ignoring OpenStack.operator.openstack.org because one already exists and does not match existing name")
-			err = r.Delete(ctx, instance, &client.DeleteOptions{})
-			if err != nil {
-				instance.Status.Conditions.Set(condition.FalseCondition(
-					operatorv1beta1.OpenStackOperatorReadyCondition,
-					condition.ErrorReason,
-					condition.SeverityWarning,
-					operatorv1beta1.OpenStackOperatorErrorMessage,
-					err))
-				Log.Error(err, "failed to remove OpenStack.operator.openstack.org instance")
+			controllerutil.RemoveFinalizer(instance, openstackHelper.GetFinalizer())
+			if instance.DeletionTimestamp.IsZero() {
+				err = r.Delete(ctx, instance, &client.DeleteOptions{})
+				if err != nil && !apierrors.IsNotFound(err) {
+					instance.Status.Conditions.Set(condition.FalseCondition(
+						operatorv1beta1.OpenStackOperatorReadyCondition,
+						condition.ErrorReason,
+						condition.SeverityWarning,
+						operatorv1beta1.OpenStackOperatorErrorMessage,
+						err))
+					Log.Error(err, "failed to remove OpenStack.operator.openstack.org instance")
+				}
 			}
 			return ctrl.Result{}, nil
 		}
@@ -515,6 +518,7 @@ func (r *OpenStackReconciler) ignoreForeignInstance(ctx context.Context, instanc
 	Log.Info("Ignoring OpenStack.operator.openstack.org outside the operator namespace",
 		"namespace", instance.Namespace, "operatorNamespace", r.OperatorNamespace)
 
+	instance.Status.ObservedGeneration = instance.Generation
 	controllerutil.RemoveFinalizer(instance, helper.GetFinalizer())
 	if !instance.DeletionTimestamp.IsZero() {
 		return helper.PatchInstance(ctx, instance)
