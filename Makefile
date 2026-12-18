@@ -74,7 +74,7 @@ OPERATOR_SDK_VERSION ?= v1.42.3
 DEFAULT_IMG ?= quay.io/openstack-k8s-operators/openstack-operator:latest
 IMG ?= $(DEFAULT_IMG)
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION = 1.33
+ENVTEST_K8S_VERSION = 1.35
 
 SETUP_ENVTEST_VERSION ?= release-0.22
 
@@ -582,7 +582,7 @@ run-with-webhook: manifests generate fmt vet ## Run a controller from your host.
 webhook-cleanup:
 	/bin/bash hack/clean_local_webhook.sh
 
-CRD_SCHEMA_CHECKER_VERSION ?= release-4.18
+CRD_SCHEMA_CHECKER_VERSION ?= release-4.20
 
 PHONY: crd-schema-check
 crd-schema-check: manifests
