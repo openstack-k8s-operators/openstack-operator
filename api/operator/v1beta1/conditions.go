@@ -46,6 +46,9 @@ const (
 	// OpenStackOperatorReadyMessage
 	OpenStackOperatorReadyMessage = "OpenStackOperator completed"
 
+	// OpenStackOperatorWrongNamespaceMessage
+	OpenStackOperatorWrongNamespaceMessage = "OpenStack initialization resource ignored: it must be created in the operator namespace %s"
+
 	//
 	// OpenStackOperatorDeploymentsReady condition messages
 	//

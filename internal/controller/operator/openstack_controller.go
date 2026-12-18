@@ -59,6 +59,11 @@ type OpenStackReconciler struct {
 	client.Client
 	Scheme  *runtime.Scheme
 	Kclient kubernetes.Interface
+	// OperatorNamespace is the namespace the init operator runs in. When set,
+	// only OpenStack CRs in this namespace are reconciled; CRs created
+	// anywhere else (e.g. by a namespace editor via OLM role aggregation)
+	// are ignored and never touch cluster scoped resources.
+	OperatorNamespace string
 }
 
 // GetLogger returns a logger object with a prefix of "controller.name" and additional controller context fields
@@ -122,7 +127,6 @@ func SetupEnv() {
 // +kubebuilder:rbac:groups="monitoring.coreos.com",resources=servicemonitors,verbs=list;get;watch;update;create;delete
 // +kubebuilder:rbac:groups=operators.coreos.com,resources=clusterserviceversions;subscriptions;installplans;operators,verbs=get;list;delete;
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;create;delete;update
-// +kubebuilder:rbac:groups=rabbitmq.com,resources=rabbitmqclusters,verbs=get;list;watch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -134,7 +138,7 @@ func (r *OpenStackReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	// Fetch the OpenStack instance
 	instanceList := &operatorv1beta1.OpenStackList{}
-	err := r.List(ctx, instanceList, &client.ListOptions{})
+	err := r.List(ctx, instanceList, &client.ListOptions{Namespace: r.OperatorNamespace})
 	if err != nil {
 		return ctrl.Result{}, errors.Wrap(err, "failed listing all OpenStack instances")
 	}
@@ -161,6 +165,10 @@ func (r *OpenStackReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if err != nil {
 		Log.Error(err, "unable to create helper")
 		return ctrl.Result{}, err
+	}
+
+	if r.OperatorNamespace != "" && instance.Namespace != r.OperatorNamespace {
+		return ctrl.Result{}, r.ignoreForeignInstance(ctx, instance, openstackHelper)
 	}
 
 	isNewInstance := instance.Status.Conditions == nil
@@ -431,6 +439,32 @@ func (r *OpenStackReconciler) deleteAllOwnedResources(ctx context.Context, insta
 
 	Log.Info("All owned resources deleted successfully")
 	return nil
+}
+
+// ignoreForeignInstance handles an OpenStack CR outside the operator
+// namespace. Nothing is deployed for it and, by dropping our finalizer, its
+// deletion never runs reconcileDelete, which would remove the cluster scoped
+// webhook configurations of the real installation.
+func (r *OpenStackReconciler) ignoreForeignInstance(ctx context.Context, instance *operatorv1beta1.OpenStack, helper *helper.Helper) error {
+	Log := r.GetLogger(ctx)
+	Log.Info("Ignoring OpenStack.operator.openstack.org outside the operator namespace",
+		"namespace", instance.Namespace, "operatorNamespace", r.OperatorNamespace)
+
+	controllerutil.RemoveFinalizer(instance, helper.GetFinalizer())
+	if !instance.DeletionTimestamp.IsZero() {
+		return helper.PatchInstance(ctx, instance)
+	}
+
+	if instance.Status.Conditions == nil {
+		instance.Status.Conditions = condition.Conditions{}
+	}
+	instance.Status.Conditions.Set(condition.FalseCondition(
+		condition.ReadyCondition,
+		condition.ErrorReason,
+		condition.SeverityError,
+		operatorv1beta1.OpenStackOperatorWrongNamespaceMessage,
+		r.OperatorNamespace))
+	return helper.PatchInstance(ctx, instance)
 }
 
 func (r *OpenStackReconciler) reconcileDelete(ctx context.Context, instance *operatorv1beta1.OpenStack, helper *helper.Helper) (ctrl.Result, error) {
@@ -1053,24 +1087,6 @@ func (r *OpenStackReconciler) postCleanupObsoleteResources(ctx context.Context, 
 		Group:    "operators.coreos.com",
 		Version:  "v1",
 		Resource: "operators",
-	}
-
-	// CRDs are only applied once per operator image, so strip the OLM references
-	// from CRDs of legacy service operators on every reconcile. Otherwise OLM keeps
-	// the Operator objects (and re-adds them) because the CRDs still reference them.
-	crdList := &uns.UnstructuredList{}
-	crdList.SetGroupVersionKind(schema.GroupVersionKind{Group: "apiextensions.k8s.io", Version: "v1", Kind: "CustomResourceDefinition"})
-	if err := r.List(ctx, crdList, client.HasLabels{"openstack.openstack.org/crd"}); err != nil {
-		return err
-	}
-	for i := range crdList.Items {
-		crd := &crdList.Items[i]
-		if bindata.StripOLMReferences(crd) {
-			Log.Info("Removing OLM references from CRD", "name", crd.GetName())
-			if err := r.Update(ctx, crd); err != nil {
-				return err
-			}
-		}
 	}
 
 	// finally we can remove operator objects as all the refs have been cleaned up:
