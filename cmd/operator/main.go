@@ -22,6 +22,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -236,6 +237,11 @@ func main() {
 	ctx := ctrl.SetupSignalHandler()
 
 	operatorNamespace := os.Getenv("OPERATOR_NAMESPACE")
+	if operatorNamespace == "" {
+		if b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
+			operatorNamespace = strings.TrimSpace(string(b))
+		}
+	}
 	if operatorNamespace == "" {
 		setupLog.Info("OPERATOR_NAMESPACE not set, OpenStack CRs in all namespaces will be reconciled")
 	}

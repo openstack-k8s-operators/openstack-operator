@@ -57,6 +57,7 @@ func TestReconcileIgnoresForeignNamespace(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:       "openstack",
 				Namespace:  "tenant",
+				Generation: 3,
 				Finalizers: []string{testFinalizer},
 			},
 		}
@@ -71,6 +72,7 @@ func TestReconcileIgnoresForeignNamespace(t *testing.T) {
 		got := &operatorv1beta1.OpenStack{}
 		g.Expect(c.Get(ctx, client.ObjectKeyFromObject(foreign), got)).To(Succeed())
 		g.Expect(got.Finalizers).NotTo(ContainElement(testFinalizer))
+		g.Expect(got.Status.ObservedGeneration).To(Equal(int64(3)))
 		ready := got.Status.Conditions.Get(condition.ReadyCondition)
 		g.Expect(ready).NotTo(BeNil())
 		g.Expect(ready.Status).To(Equal(corev1.ConditionFalse))
@@ -144,11 +146,79 @@ func TestReconcileIgnoresForeignNamespace(t *testing.T) {
 		r := &OpenStackReconciler{Client: c, Scheme: s, Kclient: kfake.NewSimpleClientset(), OperatorNamespace: testOperatorNamespace}
 
 		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(legit)})
-		g.Expect(err).To(HaveOccurred())
+		g.Expect(apierrors.IsServiceUnavailable(err)).To(BeTrue())
 
 		// the legitimate CR was not deleted in favour of the older foreign one
 		got := &operatorv1beta1.OpenStack{}
 		g.Expect(c.Get(ctx, client.ObjectKeyFromObject(legit), got)).To(Succeed())
 		g.Expect(got.DeletionTimestamp).To(BeNil())
+	})
+
+	t.Run("deleting a foreign CR with another finalizer updates ObservedGeneration", func(t *testing.T) {
+		g := NewWithT(t)
+		s := newTestScheme(t)
+		now := metav1.Now()
+		foreign := &operatorv1beta1.OpenStack{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "openstack",
+				Namespace:         "tenant",
+				Generation:        4,
+				Finalizers:        []string{testFinalizer, "other.example.com/keep"},
+				DeletionTimestamp: &now,
+			},
+		}
+		c := fakeclient.NewClientBuilder().WithScheme(s).
+			WithObjects(foreign).WithStatusSubresource(foreign).Build()
+		r := &OpenStackReconciler{Client: c, Scheme: s, Kclient: kfake.NewSimpleClientset(), OperatorNamespace: testOperatorNamespace}
+
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(foreign)})
+		g.Expect(err).NotTo(HaveOccurred())
+
+		got := &operatorv1beta1.OpenStack{}
+		g.Expect(c.Get(ctx, client.ObjectKeyFromObject(foreign), got)).To(Succeed())
+		g.Expect(got.Finalizers).To(Equal([]string{"other.example.com/keep"}))
+		g.Expect(got.Status.ObservedGeneration).To(Equal(int64(4)))
+	})
+
+	t.Run("deleting a rejected duplicate CR drops its finalizer without touching webhooks", func(t *testing.T) {
+		g := NewWithT(t)
+		s := newTestScheme(t)
+		older := metav1.NewTime(time.Now().Add(-time.Hour))
+		now := metav1.Now()
+		legit := &operatorv1beta1.OpenStack{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "openstack",
+				Namespace:         testOperatorNamespace,
+				Finalizers:        []string{testFinalizer},
+				CreationTimestamp: older,
+			},
+		}
+		duplicate := &operatorv1beta1.OpenStack{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "openstack",
+				Namespace:         "tenant",
+				Finalizers:        []string{testFinalizer},
+				CreationTimestamp: now,
+				DeletionTimestamp: &now,
+			},
+			Status: operatorv1beta1.OpenStackStatus{Conditions: condition.Conditions{
+				*condition.UnknownCondition(condition.ReadyCondition, condition.InitReason, condition.ReadyInitMessage),
+			}},
+		}
+		c := fakeclient.NewClientBuilder().WithScheme(s).
+			WithObjects(legit, duplicate).WithStatusSubresource(legit, duplicate).Build()
+		kclient := kfake.NewSimpleClientset(managedWebhook.DeepCopy())
+		// All-namespaces mode: singleton check rejects the newer same-named CR in another namespace.
+		r := &OpenStackReconciler{Client: c, Scheme: s, Kclient: kclient}
+
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(duplicate)})
+		g.Expect(err).NotTo(HaveOccurred())
+
+		err = c.Get(ctx, client.ObjectKeyFromObject(duplicate), &operatorv1beta1.OpenStack{})
+		g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+
+		_, err = kclient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
+			Get(ctx, managedWebhook.Name, metav1.GetOptions{})
+		g.Expect(err).NotTo(HaveOccurred())
 	})
 }
