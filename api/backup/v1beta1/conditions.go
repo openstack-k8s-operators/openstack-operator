@@ -31,6 +31,12 @@ const (
 	// OpenStackBackupConfigNADsReadyCondition - NetworkAttachmentDefinitions labeling status
 	OpenStackBackupConfigNADsReadyCondition condition.Type = "NADsReady"
 
+	// OpenStackBackupConfigNetworkPoliciesReadyCondition - NetworkPolicies labeling status
+	OpenStackBackupConfigNetworkPoliciesReadyCondition condition.Type = "NetworkPoliciesReady"
+
+	// OpenStackBackupConfigMultiNetworkPoliciesReadyCondition - MultiNetworkPolicies labeling status
+	OpenStackBackupConfigMultiNetworkPoliciesReadyCondition condition.Type = "MultiNetworkPoliciesReady"
+
 	// OpenStackBackupConfigCRsReadyCondition - CR instances labeling status
 	OpenStackBackupConfigCRsReadyCondition condition.Type = "CRsReady"
 )
