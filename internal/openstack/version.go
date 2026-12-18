@@ -296,8 +296,8 @@ func InitializeOpenStackVersionServiceDefaults(ctx context.Context) *corev1beta1
 	// but get set to true here for FR3 available versions and thus provide a way for services to migrate
 	// to new deployment topologies
 	trueString := "true"
-	defaults.GlanceWsgi = &trueString            // all new glance deployments use WSGI by default (FR3 and later)
-	defaults.GlanceLocationAPI = ptr.To("false") // disable location-api for RHOSO 18: this boolean can be switched to true with RHOSO 19 release
+	defaults.GlanceWsgi = &trueString           // all new glance deployments use WSGI by default (FR3 and later)
+	defaults.GlanceLocationAPI = ptr.To("true") // Nova and Cinder adopted the location API in RHOSO 19: new glance deployments default to the single layout
 	// NOTE: In 18 Manila creates sharev1 service and endpoints. From 19 do not create sharev1 anymore
 	// https://review.opendev.org/q/topic:%22remove-v1%22+and+project:openstack/manila
 	defaults.ManilaSharev1 = ptr.To("false")
