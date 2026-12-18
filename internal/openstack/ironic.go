@@ -178,6 +178,22 @@ func ReconcileIronic(ctx context.Context, instance *corev1beta1.OpenStackControl
 		ironicSecret = instance.Spec.Secret
 	}
 
+	// The ironic-inspector sub-service and its Keystone service user only
+	// exist when inspection is not handled in-band by the
+	// ironic-python-agent. Read the *live* Ironic CR (the inspect interface
+	// annotation this operator writes from the OpenStackVersion default in
+	// CreateOrPatch, and the IronicInspector replicas as last applied): while
+	// the live state says the inspector is not deployed,
+	// EnsureApplicationCredentialForService defers AC creation (empty
+	// result), so the reconcile falls through to CreateOrPatch and applies
+	// the desired state first. The AC is created only once the inspector
+	// deployment - and with it the Keystone user registration - can happen
+	// (see inspectorIsDeployed).
+	inspectorDeployed := inspectorIsDeployed(
+		ironic.Annotations[ironicv1.IronicInspectInterfaceAnnotation],
+		ironic.Spec.IronicInspector.Replicas,
+	)
+
 	// Always reconcile AC - EnsureApplicationCredentialForService checks cluster state and handles the full AC lifecycle.
 	if instance.Spec.Ironic.ApplicationCredential != nil ||
 		instance.Spec.Ironic.Template.Auth.ApplicationCredentialSecret != "" ||
@@ -210,13 +226,24 @@ func ReconcileIronic(ctx context.Context, instance *corev1beta1.OpenStackControl
 		// - If AC enabled and ready: returns the AC secret name
 		instance.Spec.Ironic.Template.Auth.ApplicationCredentialSecret = ironicACSecretName
 
-		// AC for ironic-inspector (separate user, separate AC, but shares the same secret as ironic)
+		// AC for ironic-inspector (separate user, separate AC, but shares the
+		// same secret as ironic). serviceReady defers creation while the
+		// inspector is not deployed, keeping the reconcile flowing so the
+		// desired state gets applied. Any stale AC CR left over from a previous
+		// inspector deployment (e.g. after an inspector->agent transition or an
+		// upgrade) is cleaned up so the keystone-operator stops retrying an
+		// Application Credential that can never authenticate.
+		if !inspectorDeployed {
+			if err := CleanupApplicationCredentialForService(ctx, helper, instance, "ironic-inspector"); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		inspectorACSecretName, inspectorACResult, err := EnsureApplicationCredentialForService(
 			ctx,
 			helper,
 			instance,
 			"ironic-inspector",
-			ironicReady,
+			ironicReady && inspectorDeployed,
 			ironicSecret, // Inspector shares the same secret as ironic
 			instance.Spec.Ironic.Template.IronicInspector.PasswordSelectors.Service,
 			instance.Spec.Ironic.Template.IronicInspector.ServiceUser,
@@ -233,7 +260,7 @@ func ReconcileIronic(ctx context.Context, instance *corev1beta1.OpenStackControl
 		}
 
 		// Set ApplicationCredentialSecret for ironic-inspector based on what the helper returned:
-		// - If AC disabled: returns ""
+		// - If AC disabled or deferred (inspector not deployed): returns ""
 		// - If AC enabled and ready: returns the AC secret name
 		instance.Spec.Ironic.Template.IronicInspector.Auth.ApplicationCredentialSecret = inspectorACSecretName
 	}
@@ -396,6 +423,47 @@ func ReconcileIronic(ctx context.Context, instance *corev1beta1.OpenStackControl
 
 	return ctrl.Result{}, nil
 
+}
+
+// inspectorIsDeployed reports whether the ironic-inspector sub-service is
+// deployed for the current Ironic CR, and therefore whether its Keystone
+// service user gets registered. The user registration only happens in the
+// IronicInspector controller (reconcileUsersAndEndpoints), which only runs
+// when the inspector is deployed; requesting an Application Credential for
+// an unregistered user makes the keystone-operator retry authentication
+// (401) forever and blocks the OpenStackControlPlane Ready condition.
+//
+// Both inputs are read from the *live* Ironic CR: the inspect interface
+// annotation (written by this operator from the OpenStackVersion default in
+// CreateOrPatch) and the IronicInspector replicas (applied by this operator
+// from the control plane template; the ironic-operator forces them to 0 when
+// the effective interface is "agent"). Using the live CR rather than the
+// desired template keeps the gate in step with what is actually deployed
+// while a change rolls out: until CreateOrPatch applies a flip to the
+// inspector interface, the gate stays false, AC creation is deferred
+// (serviceReady=false), and the reconcile proceeds to apply the desired
+// state instead of returning early and starving it.
+//
+// An absent/empty annotation means "inspector" (backward compatible default
+// for RHOSO 18 and pre-annotation deployments). Note the replicas field has
+// two writers when the interface is "agent" (this operator re-applies the
+// template value, the ironic-operator re-forces 0); that is harmless because
+// the agent annotation alone makes the gate false. nil replicas falls back
+// to the kubebuilder default of 1, i.e. deployed.
+func inspectorIsDeployed(
+	inspectInterfaceAnnotation string,
+	liveReplicas *int32,
+) bool {
+	effectiveInspectInterface := "inspector"
+	if inspectInterfaceAnnotation != "" {
+		effectiveInspectInterface = inspectInterfaceAnnotation
+	}
+
+	if effectiveInspectInterface == "agent" {
+		return false
+	}
+
+	return liveReplicas == nil || *liveReplicas > 0
 }
 
 // IronicImageMatch returns true if the ironic images match on the ControlPlane and Version, or if Ironic is not enabled
