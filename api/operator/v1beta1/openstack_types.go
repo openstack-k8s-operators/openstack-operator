@@ -178,6 +178,33 @@ type OpenStackSpec struct {
 	// +listMapKey=name
 	// OperatorOverrides - list of OperatorSpec which allows to customize operator deployments
 	OperatorOverrides []OperatorSpec `json:"operatorOverrides"`
+
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +listType=set
+	// AllowedNamespaces - the namespaces this OpenStack deployment occupies. An
+	// OpenStackControlPlane, and the data plane resources belonging to it, may only be
+	// created in one of them.
+	// The list is passed to every service operator as OPENSTACK_ALLOWED_NAMESPACES, so it
+	// is set once here rather than per operator. Operators limit their caches, and with
+	// that their watches and reconciliation, to these namespaces plus the one they run in
+	// themselves, and an operator with a further namespace scoped policy of its own reads
+	// the same list.
+	// Changing this list restarts the service operator deployments.
+	// An empty list, the default, keeps every operator cluster scoped.
+	// Enforcement is per operator and arrives with each operator's own lib-common bump,
+	// not with this field: an operator that has not been bumped yet stays cluster scoped.
+	// Do not set this before the operators that read namespaces outside the deployment
+	// declare them, telemetry (openshift-config-managed, openshift-service-ca), infra
+	// (openshift-frr-k8s, metallb-system) and openstack-baremetal (openshift-machine-api),
+	// nor on a deployment using a non default OpenStackBaremetalSet spec.bmhNamespace,
+	// which cannot be supplied yet. A namespace scoped cache turns a read outside it into
+	// an error rather than a NotFound, so such an operator breaks rather than degrades.
+	// See docs/assemblies/con_allowed-namespaces.adoc.
+	AllowedNamespaces []string `json:"allowedNamespaces,omitempty"`
 }
 
 // OperatorSpec - customization for the operator deployment

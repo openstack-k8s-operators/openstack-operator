@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	dataplanev1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/dataplane/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/webhook/scope"
 )
 
 // nolint:unused
@@ -94,6 +95,15 @@ func (v *OpenStackDataPlaneDeploymentCustomValidator) ValidateCreate(_ context.C
 	openstackdataplanedeploymentlog.Info("Validation for OpenStackDataPlaneDeployment upon creation", "name",
 		openstackdataplanedeployment.GetName())
 
+	// An OpenStackDataPlaneDeployment in a namespace no operator watches would never be reconciled.
+	if err := scope.ValidateCreate(
+		dataplanev1beta1.GroupVersion.WithResource("openstackdataplanedeployments").GroupResource(),
+		openstackdataplanedeployment.GetName(),
+		openstackdataplanedeployment.GetNamespace(),
+	); err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateCreate method on the OpenStackDataPlaneDeployment type
 	return openstackdataplanedeployment.ValidateCreate()
 }
@@ -106,8 +116,16 @@ func (v *OpenStackDataPlaneDeploymentCustomValidator) ValidateUpdate(_ context.C
 	}
 	openstackdataplanedeploymentlog.Info("Validation for OpenStackDataPlaneDeployment upon update", "name", openstackdataplanedeployment.GetName())
 
+	scopeWarnings, err := scope.WarnUpdate(
+		"OpenStackDataPlaneDeployment", openstackdataplanedeployment.GetName(), openstackdataplanedeployment.GetNamespace())
+	if err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateUpdate method on the OpenStackDataPlaneDeployment type
-	return openstackdataplanedeployment.ValidateUpdate(oldObj)
+	warnings, err := openstackdataplanedeployment.ValidateUpdate(oldObj)
+
+	return append(scopeWarnings, warnings...), err
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type OpenStackDataPlaneDeployment.

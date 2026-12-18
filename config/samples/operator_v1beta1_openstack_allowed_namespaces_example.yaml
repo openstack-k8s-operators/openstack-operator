@@ -1,0 +1,36 @@
+#
+# Restrict the OpenStack service operators to a set of namespaces.
+#
+# The namespaces listed here are the only ones an OpenStackControlPlane, and
+# the data plane resources belonging to it, may be created in. Every operator
+# deployment gets the same OPENSTACK_ALLOWED_NAMESPACES value and limits its
+# caches and watches accordingly, in addition to the namespace the operators
+# run in, so the list is set once here instead of per operator.
+#
+# Leaving the list out, which is the default, keeps every operator cluster
+# scoped.
+#
+# NOTE: this bounds what the operators watch and reconcile, it does not change
+# their RBAC. It is not a tenant isolation boundary.
+#
+# NOTE: enforcement arrives with each operator's own lib-common bump, not with
+# this field. Do not set it before telemetry, infra and openstack-baremetal are
+# at a build declaring the namespaces they read outside the deployment, nor on a
+# deployment using a non default OpenStackBaremetalSet spec.bmhNamespace. See
+# docs/assemblies/con_allowed-namespaces.adoc.
+#
+apiVersion: operator.openstack.org/v1beta1
+kind: OpenStack
+metadata:
+  labels:
+    app.kubernetes.io/name: openstack
+    app.kubernetes.io/instance: openstack
+    app.kubernetes.io/part-of: openstack-operator
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/created-by: openstack-operator
+  name: openstack
+  namespace: openstack-operators
+spec:
+  allowedNamespaces:
+  - openstack
+  - openstack-b

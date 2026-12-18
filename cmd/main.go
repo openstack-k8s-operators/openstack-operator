@@ -389,10 +389,13 @@ func main() {
 	}
 
 	if err := (&assistantcontroller.OpenStackAssistantReconciler{
-		Client:            mgr.GetClient(),
-		Scheme:            mgr.GetScheme(),
-		Kclient:           kclient,
-		OperatorNamespace: os.Getenv("OPERATOR_NAMESPACE"),
+		Client:  mgr.GetClient(),
+		Scheme:  mgr.GetScheme(),
+		Kclient: kclient,
+		// Same resolution the manager cache uses, so the assistant controller
+		// and the cache agree on which namespace the operator runs in rather
+		// than one of them silently seeing an empty value.
+		OperatorNamespace: operator.GetOperatorNamespace(),
 	}).SetupWithManager(ctx, mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "OpenStackAssistant")
 		os.Exit(1)

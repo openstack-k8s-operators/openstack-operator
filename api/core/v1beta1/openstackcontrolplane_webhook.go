@@ -82,7 +82,7 @@ func generateRandomID() (string, error) {
 // serviceName should be the base service name (e.g., CinderName, GlanceName)
 // ownerUID is the UID of the OpenStackControlPlane that should own the CR
 // This function lists CRs and finds ones that start with the service name prefix and are owned by ownerUID
-func lookupServiceCR(ctx context.Context, c client.Client, namespace, serviceName string, ownerUID types.UID) (string, error) {
+func lookupServiceCR(ctx context.Context, c client.Reader, namespace, serviceName string, ownerUID types.UID) (string, error) {
 	switch serviceName {
 	case CinderName:
 		cinderList := &cinderv1.CinderList{}
@@ -128,7 +128,14 @@ func (r *OpenStackControlPlane) CacheServiceNameForCreate(serviceName string) (s
 // CacheServiceNameForUpdate handles service name caching during UPDATE operations
 // Uses existing CR name if it's owned by this OpenStackControlPlane, otherwise generates based on current settings
 // This provides robust flip detection: if we created a CR previously, we preserve its name to avoid creating duplicates
-func (r *OpenStackControlPlane) CacheServiceNameForUpdate(ctx context.Context, c client.Client, serviceName string) (string, error) {
+//
+// c is a client.Reader rather than a client.Client so callers can pass an
+// uncached reader. This runs from a mutating webhook with failurePolicy=fail
+// on every update, including the patch that removes a finalizer, and a
+// namespace scoped manager cache turns a read outside its namespaces into an
+// error. Reading through the cache would make a control plane left outside
+// spec.allowedNamespaces impossible to edit or delete.
+func (r *OpenStackControlPlane) CacheServiceNameForUpdate(ctx context.Context, c client.Reader, serviceName string) (string, error) {
 	// Lookup existing CR owned by this OpenStackControlPlane
 	existingName, err := lookupServiceCR(ctx, c, r.Namespace, serviceName, r.UID)
 	if err != nil {

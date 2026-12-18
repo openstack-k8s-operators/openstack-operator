@@ -63,7 +63,16 @@ func setupTestHelper(includeOpenShiftCRDs bool, objects ...client.Object) *helpe
 		WithObjects(objects...).
 		Build()
 
-	fakeKubeClient := fake.NewSimpleClientset()
+	// Reads of resources outside the OpenStack namespaces, e.g. the CA
+	// ConfigMap in openshift-config, go through the typed client rather than
+	// the manager cache, so core objects have to be seeded there too.
+	kubeObjects := []runtime.Object{}
+	for _, obj := range objects {
+		if cm, ok := obj.(*k8s_corev1.ConfigMap); ok {
+			kubeObjects = append(kubeObjects, cm)
+		}
+	}
+	fakeKubeClient := fake.NewSimpleClientset(kubeObjects...)
 
 	mockObj := &corev1.OpenStackControlPlane{
 		ObjectMeta: metav1.ObjectMeta{

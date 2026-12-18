@@ -5831,3 +5831,126 @@ var _ = Describe("Application Credentials configuration in control plane", func(
 		})
 	})
 })
+
+var _ = Describe("OpenStackControlPlane allowed namespace validation", func() {
+	// The webhook reads OPENSTACK_ALLOWED_NAMESPACES, the same variable the
+	// OpenStack CR spec.allowedNamespaces is rendered into on every operator
+	// Deployment, so the admission check and the manager cache can never
+	// disagree.
+	var minimalCtlplane = func(name string) *corev1.OpenStackControlPlane {
+		return &corev1.OpenStackControlPlane{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: namespace,
+			},
+			Spec: corev1.OpenStackControlPlaneSpec{
+				Secret:       "osp-secret",
+				StorageClass: "local-storage",
+				Rabbitmq: corev1.RabbitmqSection{
+					Enabled: true,
+					Templates: &map[string]rabbitmqv1.RabbitMqSpecCore{
+						"rabbitmq": {},
+					},
+				},
+			},
+		}
+	}
+
+	When("no allowed namespaces are configured", func() {
+		It("allows an OpenStackControlPlane in any namespace", func() {
+			Expect(os.Unsetenv("OPENSTACK_ALLOWED_NAMESPACES")).To(Succeed())
+
+			ctlplane := minimalCtlplane("allowed-ns-unrestricted")
+			DeferCleanup(th.DeleteInstance, ctlplane)
+
+			Expect(th.K8sClient.Create(th.Ctx, ctlplane)).Should(Succeed())
+		})
+	})
+
+	When("the namespace is listed in the allowed namespaces", func() {
+		It("allows the OpenStackControlPlane", func() {
+			Expect(os.Setenv("OPENSTACK_ALLOWED_NAMESPACES", fmt.Sprintf("some-other-namespace,%s", namespace))).To(Succeed())
+			DeferCleanup(os.Unsetenv, "OPENSTACK_ALLOWED_NAMESPACES")
+
+			ctlplane := minimalCtlplane("allowed-ns-allowed")
+			DeferCleanup(th.DeleteInstance, ctlplane)
+
+			Expect(th.K8sClient.Create(th.Ctx, ctlplane)).Should(Succeed())
+		})
+	})
+
+	When("the namespace is not listed in the allowed namespaces", func() {
+		It("rejects the OpenStackControlPlane with an actionable message", func() {
+			Expect(os.Setenv("OPENSTACK_ALLOWED_NAMESPACES", "some-other-namespace")).To(Succeed())
+			DeferCleanup(os.Unsetenv, "OPENSTACK_ALLOWED_NAMESPACES")
+
+			err := th.K8sClient.Create(th.Ctx, minimalCtlplane("allowed-ns-rejected"))
+			Expect(err).To(HaveOccurred())
+			Expect(k8s_errors.IsForbidden(err)).To(BeTrue(), "expected a Forbidden error, got %v", err)
+			Expect(err.Error()).To(ContainSubstring("spec.allowedNamespaces"))
+			Expect(err.Error()).To(ContainSubstring(namespace))
+		})
+
+		It("still allows updating an OpenStackControlPlane that is already there", func() {
+			// A control plane left outside the allowed namespaces has to stay
+			// editable, otherwise its finalizers could never be removed.
+			ctlplane := minimalCtlplane("allowed-ns-preexisting")
+			DeferCleanup(th.DeleteInstance, ctlplane)
+			Expect(th.K8sClient.Create(th.Ctx, ctlplane)).Should(Succeed())
+
+			Expect(os.Setenv("OPENSTACK_ALLOWED_NAMESPACES", "some-other-namespace")).To(Succeed())
+			DeferCleanup(os.Unsetenv, "OPENSTACK_ALLOWED_NAMESPACES")
+
+			Eventually(func(g Gomega) {
+				instance := &corev1.OpenStackControlPlane{}
+				g.Expect(th.K8sClient.Get(th.Ctx, client.ObjectKeyFromObject(ctlplane), instance)).To(Succeed())
+				instance.Spec.StorageClass = "other-storage"
+				g.Expect(th.K8sClient.Update(th.Ctx, instance)).To(Succeed())
+			}, timeout, interval).Should(Succeed())
+		})
+
+		It("still allows updating an out of scope OpenStackControlPlane that triggers the defaulter", func() {
+			// The mutating webhook runs with failurePolicy=fail on every
+			// update, and UniquePodNames with an empty ServiceName sends it
+			// looking for an existing service CR. That lookup must not go
+			// through the manager cache: a namespace scoped cache turns a read
+			// outside its namespaces into an error rather than a NotFound, so
+			// a cached lookup here would reject the update, the finalizer
+			// removal patch included, and leave the control plane undeletable.
+			//
+			// envtest runs a cluster scoped manager, so this exercises the
+			// path rather than reproducing the cache error. What it pins is
+			// that an out of scope update still reaches the defaulter, takes
+			// the lookup branch and succeeds.
+			spec := GetDefaultOpenStackControlPlaneSpec()
+			spec["cinder"] = map[string]interface{}{
+				"enabled":        true,
+				"uniquePodNames": true,
+				"template": map[string]interface{}{
+					"databaseInstance": "openstack",
+					"secret":           "osp-secret",
+				},
+			}
+			name := types.NamespacedName{Name: "allowed-ns-unique-pod-names", Namespace: namespace}
+			DeferCleanup(th.DeleteInstance, CreateOpenStackControlPlane(name, spec))
+
+			Expect(os.Setenv("OPENSTACK_ALLOWED_NAMESPACES", "some-other-namespace")).To(Succeed())
+			DeferCleanup(os.Unsetenv, "OPENSTACK_ALLOWED_NAMESPACES")
+
+			// Clearing the cached name makes the update take the lookup branch
+			// rather than keep what creation already cached.
+			Eventually(func(g Gomega) {
+				instance := &corev1.OpenStackControlPlane{}
+				g.Expect(th.K8sClient.Get(th.Ctx, name, instance)).To(Succeed())
+				instance.Spec.Cinder.ServiceName = ""
+				g.Expect(th.K8sClient.Update(th.Ctx, instance)).To(Succeed())
+			}, timeout, interval).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				instance := &corev1.OpenStackControlPlane{}
+				g.Expect(th.K8sClient.Get(th.Ctx, name, instance)).To(Succeed())
+				g.Expect(instance.Spec.Cinder.ServiceName).NotTo(BeEmpty())
+			}, timeout, interval).Should(Succeed())
+		})
+	})
+})

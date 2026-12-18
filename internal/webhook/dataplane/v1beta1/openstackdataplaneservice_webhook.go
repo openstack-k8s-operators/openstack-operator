@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	dataplanev1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/dataplane/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/webhook/scope"
 )
 
 // nolint:unused
@@ -95,6 +96,15 @@ func (v *OpenStackDataPlaneServiceCustomValidator) ValidateCreate(_ context.Cont
 	}
 	openstackdataplaneservicelog.Info("Validation for OpenStackDataPlaneService upon creation", "name", openstackdataplaneservice.GetName())
 
+	// An OpenStackDataPlaneService in a namespace no operator watches would never be reconciled.
+	if err := scope.ValidateCreate(
+		dataplanev1beta1.GroupVersion.WithResource("openstackdataplaneservices").GroupResource(),
+		openstackdataplaneservice.GetName(),
+		openstackdataplaneservice.GetNamespace(),
+	); err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateCreate method on the OpenStackDataPlaneService type
 	return openstackdataplaneservice.ValidateCreate()
 }
@@ -107,8 +117,16 @@ func (v *OpenStackDataPlaneServiceCustomValidator) ValidateUpdate(_ context.Cont
 	}
 	openstackdataplaneservicelog.Info("Validation for OpenStackDataPlaneService upon update", "name", openstackdataplaneservice.GetName())
 
+	scopeWarnings, err := scope.WarnUpdate(
+		"OpenStackDataPlaneService", openstackdataplaneservice.GetName(), openstackdataplaneservice.GetNamespace())
+	if err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateUpdate method on the OpenStackDataPlaneService type
-	return openstackdataplaneservice.ValidateUpdate(oldObj)
+	warnings, err := openstackdataplaneservice.ValidateUpdate(oldObj)
+
+	return append(scopeWarnings, warnings...), err
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type OpenStackDataPlaneService.
