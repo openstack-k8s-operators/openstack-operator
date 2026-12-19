@@ -71,6 +71,7 @@ rules:
   resources:
     - configmaps
     - secrets
+    - serviceaccounts
     - services
   verbs:
     - create
@@ -87,17 +88,6 @@ rules:
   verbs:
     - get
     - list
-    - watch
-- apiGroups:
-    - ""
-  resources:
-    - serviceaccounts
-  verbs:
-    - create
-    - get
-    - list
-    - patch
-    - update
     - watch
 - apiGroups:
     - apiextensions.k8s.io
@@ -358,6 +348,7 @@ rules:
     - roles
   verbs:
     - create
+    - delete
     - get
     - list
     - patch
