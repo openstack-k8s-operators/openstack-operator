@@ -12,32 +12,32 @@ require (
 	github.com/onsi/ginkgo/v2 v2.37.0
 	github.com/onsi/gomega v1.45.0
 	github.com/openshift/api v3.9.0+incompatible
-	github.com/openstack-k8s-operators/barbican-operator/api v0.6.1-0.20261208120729-2e5f76af0ad1
-	github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261212094910-009fee45865b
-	github.com/openstack-k8s-operators/designate-operator/api v0.6.1-0.20261208120725-20ece3c3d337
-	github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261208120726-8fe8aa41d5d1
-	github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261211052525-4ebf92daa67d
-	github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261212091048-c34fb4125d2a
-	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261211162552-7d44559e4e58
-	github.com/openstack-k8s-operators/ironic-operator/api v0.6.1-0.20261208120725-c47bea826912
-	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261208120729-5b9876f9f080
+	github.com/openstack-k8s-operators/barbican-operator/api v0.6.1-0.20261213160620-b0dc0ccb8efa
+	github.com/openstack-k8s-operators/cinder-operator/api v0.6.1-0.20261213161055-150eb3a1e96a
+	github.com/openstack-k8s-operators/designate-operator/api v0.6.1-0.20261213160620-9778ebf49bc4
+	github.com/openstack-k8s-operators/glance-operator/api v0.6.1-0.20261213162906-57ed5551b6df
+	github.com/openstack-k8s-operators/heat-operator/api v0.6.1-0.20261213160619-b2ae68439e57
+	github.com/openstack-k8s-operators/horizon-operator/api v0.6.1-0.20261213161052-d4eefe829f6a
+	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261214164612-350b9d73dab1
+	github.com/openstack-k8s-operators/ironic-operator/api v0.6.1-0.20261214063754-083371a289ef
+	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261213161056-ddd3adeeaa41
 	github.com/openstack-k8s-operators/lib-common/modules/ansible v0.6.1-0.20261218142211-5578b846c5aa
 	github.com/openstack-k8s-operators/lib-common/modules/certmanager v0.6.1-0.20261218142211-5578b846c5aa
 	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261218142211-5578b846c5aa
 	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261218142211-5578b846c5aa
 	github.com/openstack-k8s-operators/lib-common/modules/test v0.6.1-0.20261218142211-5578b846c5aa
-	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261212095347-ecb0f2cd8823
-	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261208070349-b1379cb22e10
-	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261208120727-2a7296914b3a
-	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261208120724-f63652d2ff1b
-	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261208120726-0fec03b48574
-	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261208102438-1f6f33690e18
+	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261215085816-827e4919f9a9
+	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261218122541-a29ceb251d9d
+	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261213160619-dedb9a6ce03f
+	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261213161056-0353551c7993
+	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261213191538-742845cdb603
+	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261213161052-ea9dd5f9efad
 	github.com/openstack-k8s-operators/openstack-operator/api v0.0.0-00010101000000-000000000000
-	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261208112215-84a9f092f4d3
-	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261212095348-fe13eec76a62
-	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261208120723-413da7ccb82b
-	github.com/openstack-k8s-operators/test-operator/api v0.6.1-0.20261208093252-8a4330fc61ca
-	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261208121357-8952db947fa3
+	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261213160620-50ad42e9ae1b
+	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261213160618-746b4d13a901
+	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261216095438-0ba7592d2d19
+	github.com/openstack-k8s-operators/test-operator/api v0.6.1-0.20261213152852-9cc907f4859e
+	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261216095924-8947609e3d8a
 	github.com/pkg/errors v0.9.1
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/zap v1.28.0
@@ -71,16 +71,17 @@ require (
 	github.com/go-openapi/jsonreference v0.21.0 // indirect
 	github.com/go-openapi/swag v0.25.4 // indirect
 	github.com/go-openapi/swag/cmdutils v0.25.4 // indirect
-	github.com/go-openapi/swag/conv v0.25.4 // indirect
+	github.com/go-openapi/swag/conv v0.27.1 // indirect
 	github.com/go-openapi/swag/fileutils v0.25.4 // indirect
 	github.com/go-openapi/swag/jsonname v0.25.4 // indirect
-	github.com/go-openapi/swag/jsonutils v0.25.4 // indirect
+	github.com/go-openapi/swag/jsonutils v0.27.1 // indirect
 	github.com/go-openapi/swag/loading v0.25.4 // indirect
 	github.com/go-openapi/swag/mangling v0.25.4 // indirect
 	github.com/go-openapi/swag/netutils v0.25.4 // indirect
+	github.com/go-openapi/swag/pools v0.27.1 // indirect
 	github.com/go-openapi/swag/stringutils v0.25.4 // indirect
-	github.com/go-openapi/swag/typeutils v0.25.4 // indirect
-	github.com/go-openapi/swag/yamlutils v0.25.4 // indirect
+	github.com/go-openapi/swag/typeutils v0.27.1 // indirect
+	github.com/go-openapi/swag/yamlutils v0.27.1 // indirect
 	github.com/go-playground/locales v0.14.1 // indirect
 	github.com/go-playground/universal-translator v0.18.1 // indirect
 	github.com/go-task/slim-sprig/v3 v3.0.0 // indirect
@@ -123,10 +124,10 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.3 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20260611194520-c48552f49976 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
