@@ -4,15 +4,12 @@ kind: ClusterRole
 metadata:
   name: telemetry-operator-manager-role
 rules:
-- nonResourceURLs:
-    - /ls-access
-  verbs:
-    - get
 - apiGroups:
     - ""
   resources:
     - configmaps
     - secrets
+    - serviceaccounts
     - services
   verbs:
     - create
@@ -29,17 +26,6 @@ rules:
   verbs:
     - get
     - list
-    - watch
-- apiGroups:
-    - ""
-  resources:
-    - serviceaccounts
-  verbs:
-    - create
-    - get
-    - list
-    - patch
-    - update
     - watch
 - apiGroups:
     - apiextensions.k8s.io
@@ -60,6 +46,29 @@ rules:
     - patch
     - update
     - watch
+- apiGroups:
+    - authorization.observability.openshift.io
+  resources:
+    - monitoringstacks
+  verbs:
+    - create
+    - update
+- apiGroups:
+    - authorization.observability.openshift.io
+  resources:
+    - persesdashboards
+    - persesdatasources
+  verbs:
+    - create
+    - delete
+    - update
+- apiGroups:
+    - authorization.observability.openshift.io
+  resources:
+    - prometheuses
+  verbs:
+    - delete
+    - update
 - apiGroups:
     - batch
   resources:
@@ -299,7 +308,8 @@ rules:
 - apiGroups:
     - rbac.authorization.k8s.io
   resources:
-    - clusterrolebindings
+    - rolebindings
+    - roles
   verbs:
     - create
     - delete
@@ -308,26 +318,6 @@ rules:
     - patch
     - update
     - watch
-- apiGroups:
-    - rbac.authorization.k8s.io
-  resources:
-    - rolebindings
-    - roles
-  verbs:
-    - create
-    - get
-    - list
-    - patch
-    - update
-    - watch
-- apiGroups:
-    - security.openshift.io
-  resourceNames:
-    - anyuid
-  resources:
-    - securitycontextconstraints
-  verbs:
-    - use
 - apiGroups:
     - security.openshift.io
   resourceNames:
