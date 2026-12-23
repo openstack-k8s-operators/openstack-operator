@@ -86,6 +86,7 @@ var _ = Describe("DataplaneDeployment Webhook", func() {
 
 		It("should reject the delete request", func() {
 			Eventually(func() string {
+				setDeploymentRunning(dataplaneDeploymentName)
 				instance := GetDataplaneDeployment(dataplaneDeploymentName)
 				err := th.K8sClient.Delete(th.Ctx, instance)
 				return fmt.Sprintf("%s", err)
