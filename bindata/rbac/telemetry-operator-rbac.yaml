@@ -109,6 +109,20 @@ rules:
     - update
     - watch
 - apiGroups:
+    - authorization.observability.openshift.io
+  resources:
+    - monitoringstacks
+  verbs:
+    - create
+    - update
+- apiGroups:
+    - authorization.observability.openshift.io
+  resources:
+    - prometheuses
+  verbs:
+    - delete
+    - update
+- apiGroups:
     - batch
   resources:
     - jobs
