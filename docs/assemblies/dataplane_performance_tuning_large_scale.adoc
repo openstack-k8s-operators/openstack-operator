@@ -424,24 +424,10 @@ This deploys only to `compute-0`, `compute-5`, and `compute-10` within the `comp
 
 === Pattern Matching
 
-Use Ansible patterns for more flexible targeting.
-See
-https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_patterns.html
-for more details on using ansible limit and pattern matching.
-
-Example OpenStackDataPlaneDeployment's using ansibleLimit and pattern matching:
-
-[source,yaml]
-----
-apiVersion: dataplane.openstack.org/v1beta1
-kind: OpenStackDataPlaneDeployment
-metadata:
-  name: pattern-limited-deployment
-spec:
-  nodeSets:
-    - compute-nodes
-  ansibleLimit: "compute-[0:9]"  # First 10 nodes (compute-0 through compute-9)
-----
+`ansibleLimit` accepts exactly the same host patterns as the `--limit`
+command-line option of `ansible-playbook`. See the
+https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_patterns.html[Ansible
+patterns documentation] for the permissible syntax.
 
 === Wildcard Patterns
 
