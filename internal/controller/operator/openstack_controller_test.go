@@ -25,9 +25,12 @@ import (
 	. "github.com/onsi/gomega" //revive:disable:dot-imports
 
 	operatorv1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/operator/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/operator"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/operator/bindata"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	uns "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -231,4 +234,167 @@ func TestAdoptAwayServiceAccounts(t *testing.T) {
 
 	// Idempotent: calling it again with the reference already gone must not error.
 	g.Expect(r.adoptAwayServiceAccounts(context.Background(), instance)).To(Succeed())
+}
+
+func TestDefaultOperatorEnvAllowedNamespaces(t *testing.T) {
+	tests := []struct {
+		name              string
+		allowedNamespaces []string
+		expect            string
+	}{
+		{
+			name:              "no allowed namespaces leaves the operators cluster scoped",
+			allowedNamespaces: nil,
+			expect:            "",
+		},
+		{
+			name:              "a single allowed namespace",
+			allowedNamespaces: []string{"openstack"},
+			expect:            "openstack",
+		},
+		{
+			name:              "multiple allowed namespaces are comma separated",
+			allowedNamespaces: []string{"openstack", "openstack-b", "openstack-c"},
+			expect:            "openstack,openstack-b,openstack-c",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+
+			instance := &operatorv1beta1.OpenStack{
+				ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"},
+				Spec:       operatorv1beta1.OpenStackSpec{AllowedNamespaces: tt.allowedNamespaces},
+			}
+
+			g.Expect(defaultOperatorEnv(instance)).To(ContainElement(corev1.EnvVar{
+				Name:  "OPENSTACK_ALLOWED_NAMESPACES",
+				Value: tt.expect,
+			}))
+		})
+	}
+}
+
+// TestDefaultOperatorEnvIsOperatorIndependent pins the property the single
+// variable exists for: the namespaces an OpenStack deployment occupies do not
+// vary by operator, so nobody has to wire a list per operator. A namespace an
+// individual operator additionally has to cache is declared by that operator
+// through lib-common WithCacheExtraNamespaces, not rendered here, so nothing in
+// this environment may depend on which operator it is for.
+func TestDefaultOperatorEnvIsOperatorIndependent(t *testing.T) {
+	g := NewWithT(t)
+
+	instance := &operatorv1beta1.OpenStack{
+		ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"},
+		Spec: operatorv1beta1.OpenStackSpec{
+			AllowedNamespaces: []string{"openstack", "openstack-b"},
+		},
+	}
+
+	want := defaultOperatorEnv(instance)
+	g.Expect(want).To(ContainElement(corev1.EnvVar{
+		Name:  "OPENSTACK_ALLOWED_NAMESPACES",
+		Value: "openstack,openstack-b",
+	}))
+
+	for _, op := range operatorv1beta1.OperatorList {
+		g.Expect(defaultOperatorEnv(instance)).To(Equal(want), "operator %s", op.Name)
+	}
+
+	// Rendering every operator must not have mutated the spec.
+	g.Expect(instance.Spec.AllowedNamespaces).To(Equal([]string{"openstack", "openstack-b"}))
+}
+
+// TestDefaultOperatorEnvHasNoCacheExtras guards against the table of other
+// operators' cluster namespaces creeping back in here. Which cluster resources
+// an operator reads is known by that operator alone, so it declares them in its
+// own main; an administrator supplies what only they can know, for example a
+// non-default OpenStackBaremetalSet spec.bmhNamespace, through an
+// operatorOverrides entry.
+func TestDefaultOperatorEnvHasNoCacheExtras(t *testing.T) {
+	g := NewWithT(t)
+
+	instance := &operatorv1beta1.OpenStack{
+		ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"},
+		Spec: operatorv1beta1.OpenStackSpec{
+			AllowedNamespaces: []string{"openstack"},
+		},
+	}
+
+	for _, env := range defaultOperatorEnv(instance) {
+		g.Expect(env.Name).ToNot(Equal("OPENSTACK_CACHE_EXTRA_NAMESPACES"))
+	}
+}
+
+// TestRenderManagersAllowedNamespaces renders the real managers.yaml template to
+// make sure OPENSTACK_ALLOWED_NAMESPACES actually reaches the service operator Deployments,
+// which is what restarts them and rescopes their caches.
+func TestRenderManagersAllowedNamespaces(t *testing.T) {
+	g := NewWithT(t)
+
+	instance := &operatorv1beta1.OpenStack{
+		ObjectMeta: metav1.ObjectMeta{Name: "openstack", Namespace: "openstack-operators"},
+		Spec: operatorv1beta1.OpenStackSpec{
+			AllowedNamespaces: []string{"openstack", "openstack-b"},
+		},
+	}
+
+	serviceOperator := operator.Operator{
+		Name:      operatorv1beta1.KeystoneOperatorName,
+		Namespace: instance.Namespace,
+		Deployment: operator.Deployment{
+			Replicas: ptr.To(operatorv1beta1.ReplicasEnabled),
+			Manager: operator.Container{
+				Image: "quay.io/example/keystone-operator:latest",
+				Env:   defaultOperatorEnv(instance),
+				Resources: operator.Resource{
+					Limits:   &operator.ResourceList{CPU: "500m", Memory: "512Mi"},
+					Requests: &operator.ResourceList{CPU: "10m", Memory: "256Mi"},
+				},
+			},
+		},
+	}
+
+	data := bindata.MakeRenderData()
+	data.Data["OperatorNamespace"] = instance.Namespace
+	data.Data["ServiceOperators"] = []operator.Operator{serviceOperator}
+
+	objs, err := bindata.RenderTemplate("../../../bindata/operator/managers.yaml", &data)
+	g.Expect(err).ToNot(HaveOccurred())
+
+	var deployment *uns.Unstructured
+	for _, obj := range objs {
+		if obj.GetKind() == "Deployment" {
+			deployment = obj
+			break
+		}
+	}
+	g.Expect(deployment).ToNot(BeNil(), "managers.yaml should render a Deployment")
+
+	containers, found, err := uns.NestedSlice(deployment.Object, "spec", "template", "spec", "containers")
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(found).To(BeTrue())
+	g.Expect(containers).To(HaveLen(1))
+
+	env, found, err := uns.NestedSlice(containers[0].(map[string]interface{}), "env")
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(found).To(BeTrue())
+	g.Expect(env).To(ContainElement(map[string]interface{}{
+		"name":  "OPENSTACK_ALLOWED_NAMESPACES",
+		"value": "openstack,openstack-b",
+	}))
+
+	// Without this the operator falls back to the service account namespace
+	// file, and when that is not mounted lib-common drops the namespace the
+	// operator runs in from a scoped cache, after which every cached read of a
+	// resource the operator owns fails rather than returning NotFound.
+	g.Expect(env).To(ContainElement(map[string]interface{}{
+		"name": "OPERATOR_NAMESPACE",
+		"valueFrom": map[string]interface{}{
+			"fieldRef": map[string]interface{}{
+				"fieldPath": "metadata.namespace",
+			},
+		},
+	}))
 }

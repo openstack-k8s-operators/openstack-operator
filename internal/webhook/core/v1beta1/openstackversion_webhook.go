@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	corev1beta1 "github.com/openstack-k8s-operators/openstack-operator/api/core/v1beta1"
+	"github.com/openstack-k8s-operators/openstack-operator/internal/webhook/scope"
 )
 
 // nolint:unused
@@ -100,6 +101,15 @@ func (v *OpenStackVersionCustomValidator) ValidateCreate(ctx context.Context, ob
 	}
 	openstackversionlog.Info("Validation for OpenStackVersion upon creation", "name", openstackversion.GetName())
 
+	// An OpenStackVersion in a namespace no operator watches would never be reconciled.
+	if err := scope.ValidateCreate(
+		corev1beta1.GroupVersion.WithResource("openstackversions").GroupResource(),
+		openstackversion.GetName(),
+		openstackversion.GetNamespace(),
+	); err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateCreate method on the OpenStackVersion type
 	return openstackversion.ValidateCreate(ctx, versionWebhookClient)
 }
@@ -112,8 +122,16 @@ func (v *OpenStackVersionCustomValidator) ValidateUpdate(ctx context.Context, ol
 	}
 	openstackversionlog.Info("Validation for OpenStackVersion upon update", "name", openstackversion.GetName())
 
+	scopeWarnings, err := scope.WarnUpdate(
+		"OpenStackVersion", openstackversion.GetName(), openstackversion.GetNamespace())
+	if err != nil {
+		return nil, err
+	}
+
 	// Call the ValidateUpdate method on the OpenStackVersion type
-	return openstackversion.ValidateUpdate(ctx, oldObj, versionWebhookClient)
+	warnings, err := openstackversion.ValidateUpdate(ctx, oldObj, versionWebhookClient)
+
+	return append(scopeWarnings, warnings...), err
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type OpenStackVersion.

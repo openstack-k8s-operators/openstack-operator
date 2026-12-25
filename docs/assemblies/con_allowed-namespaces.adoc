@@ -1,0 +1,195 @@
+= Restricting the deployment to a set of namespaces
+
+By default every OpenStack service operator is cluster scoped: it watches its
+custom resources in every namespace of the cluster. The `OpenStack` custom
+resource in the `operator.openstack.org` API group can restrict that to an
+explicit list of namespaces with `spec.allowedNamespaces`:
+
+[,yaml]
+----
+apiVersion: operator.openstack.org/v1beta1
+kind: OpenStack
+metadata:
+  name: openstack
+  namespace: openstack-operators
+spec:
+  allowedNamespaces:
+  - openstack
+  - openstack-b
+----
+
+An empty or absent list, which is the default, keeps every operator cluster
+scoped and preserves the previous behaviour.
+
+== Before setting it
+
+Enforcement is per operator, not per deployment. openstack-operator only
+renders the variable; each service operator applies it when its own build
+includes the `lib-common` release that reads it, so the scope switches on
+operator by operator as they are bumped. An operator that has not been bumped
+yet stays cluster scoped and keeps working.
+
+The reverse is what needs care. An operator that reads resources outside the
+deployment breaks, rather than degrades, the moment it starts honouring the
+list without declaring what it reads, because a namespace scoped cache turns
+such a read into an error rather than a `NotFound`. Do not set
+`spec.allowedNamespaces` until these operators are at a build that declares its
+extra namespaces through `WithCacheExtraNamespaces`:
+
+[cols="1,2,2"]
+|===
+| Operator | Namespaces it also reads | What breaks without them
+
+| telemetry
+| `openshift-config-managed`, `openshift-service-ca`
+| Grafana dashboards, cluster signing key
+
+| infra
+| `openshift-frr-k8s`, `metallb-system`
+| `FRRConfiguration` lists
+
+| openstack-baremetal
+| `openshift-machine-api`
+| the `BareMetalHost` resources it provisions
+|===
+
+See also the known limitation on a non-default `bmhNamespace` below.
+
+== What the setting changes
+
+The openstack-operator renders `spec.allowedNamespaces` into an
+`OPENSTACK_ALLOWED_NAMESPACES` environment variable on every operator Deployment
+it manages. The value is the same for every operator, so the list is set once
+here rather than wired per operator.
+
+Each service operator reads that variable through the shared `lib-common`
+helper `operator.SetManagerOptions`, which configures
+`Cache.DefaultNamespaces` on the controller-runtime manager. With that set:
+
+* The operator only establishes watches in the listed namespaces, so it only
+  reconciles resources there.
+* Cached reads are limited to the same namespaces.
+* Cluster scoped resources, for example `CustomResourceDefinition` or
+  `Node`, keep being cached cluster wide. controller-runtime holds those in a
+  separate global cache.
+
+The namespace the operators themselves run in, normally
+`openstack-operators`, is always added to the watched set. Operators read and
+write their own resources there, for example the RBAC the
+`OpenStackAssistant` controller manages, and a cached read against a namespace
+outside the cache fails instead of returning `NotFound`.
+
+Every operator Deployment carries that namespace in an `OPERATOR_NAMESPACE`
+environment variable, injected through the downward API, so `lib-common` reads
+it rather than inferring it. It also falls back to `POD_NAMESPACE` and to the
+service account namespace file, but only the explicit variable is guaranteed:
+the file is absent when service account token automount is off, and the
+operator then logs that its own namespace is missing from the cache.
+
+Changing `spec.allowedNamespaces` changes the Deployment pod template, so the
+service operator pods roll automatically and pick up the new scope.
+
+== Using the list for more than the cache
+
+`OPENSTACK_ALLOWED_NAMESPACES` is the one generic statement of "the namespaces
+this deployment is about". An operator that has a further namespace scoped
+policy of its own, for example deciding which of its custom resources may drive
+a privileged cluster write, should read the same list rather than introduce a
+variable of its own:
+
+[,go]
+----
+import "github.com/openstack-k8s-operators/lib-common/modules/common/operator"
+
+allowed, err := operator.GetAllowedNamespaces()
+----
+
+What an empty result means is the consumer's choice. The manager cache stays
+cluster scoped, because that is the backwards compatible default, while a
+consumer guarding a privileged write is free to fall back to something closed
+instead.
+
+== Operators that need to read outside the deployment
+
+Some operators read resources that are not part of an OpenStack deployment at
+all, for example cluster configuration. A namespace scoped cache turns a read
+outside its namespaces into an error rather than a `NotFound`, so a graceful
+degradation path written around `NotFound` stops running and the operator
+breaks rather than degrades.
+
+Which cluster resources an operator reads is known by that operator and by
+nothing else, so each declares its own in its `main`, and openstack-operator
+carries no table of other operators' internals:
+
+[,go]
+----
+import "github.com/openstack-k8s-operators/lib-common/modules/common/operator"
+
+err := operator.SetManagerOptions(&options, setupLog,
+    operator.WithCacheExtraNamespaces("openshift-config-managed", "openshift-service-ca"))
+----
+
+Those namespaces widen the manager cache and nothing else. They are
+deliberately kept out of `OPENSTACK_ALLOWED_NAMESPACES`, and out of what
+`GetAllowedNamespaces` returns, so that a policy reading the allowed namespaces
+cannot mistake "the operator may look here" for "this namespace is part of the
+deployment" -- which for a check guarding a privileged write would be the
+escalation the check exists to prevent.
+
+=== Known limitation: a namespace no operator can know
+
+An `OpenStackBaremetalSet.spec.bmhNamespace` that is not the default is set per
+CR, so no operator can know it at startup, and `WithCacheExtraNamespaces` in
+the operator's `main` cannot cover it either.
+
+There is no way to supply it today. `OPENSTACK_CACHE_EXTRA_NAMESPACES` would
+have to be set per operator Deployment, and `operatorOverrides` carries only
+`replicas`, `controllerManager.resources` and `tolerations` -- there is no
+`controllerManager.env`. Setting one in the `OpenStack` CR is silently pruned
+by the API server, so it fails without an error and without an effect.
+
+Until
+https://github.com/openstack-k8s-operators/openstack-operator/pull/1718[openstack-operator#1718],
+which adds environment variable overrides for operators, do not set
+`spec.allowedNamespaces` on a deployment using a non-default `bmhNamespace`:
+openstack-baremetal-operator would stop seeing the `BareMetalHost` resources it
+provisions. The same applies to narrowing `OPENSTACK_ALLOWED_NAMESPACES` for a
+single operator, which is likewise not possible yet.
+
+== Admission validation
+
+Creating any of these in a namespace outside `spec.allowedNamespaces` is
+rejected by the openstack-operator webhooks:
+
+* `OpenStackControlPlane`
+* `OpenStackVersion`
+* `OpenStackClient`
+* `OpenStackAssistant`
+* `OpenStackBackupConfig`
+* `OpenStackDataPlaneNodeSet`
+* `OpenStackDataPlaneDeployment`
+* `OpenStackDataPlaneService`
+
+No operator would watch such a resource, so it would sit forever without
+conditions or status rather than fail visibly.
+
+That is every resource openstack-operator has a webhook for. Resources owned by
+the service operators, a `Cinder` or a `Glance` for example, are not validated
+here: they are created by openstack-operator in the namespace of the control
+plane that owns them, so they inherit its namespace.
+
+The namespace the operators themselves run in is accepted as well as the listed
+ones, because it is always part of the cache and a resource there is watched
+and reconciled normally.
+
+Updates are only warned about, never rejected. A resource that predates the
+restriction, or one left behind after the list was narrowed, has to stay
+editable so that its finalizers can be removed and it can be deleted.
+
+== This is not a security boundary
+
+`spec.allowedNamespaces` limits what the operators watch and reconcile. It does
+not change their RBAC: the operators keep their cluster scoped `ClusterRole`
+and `ClusterRoleBinding`, so they retain the permission to act on resources in
+other namespaces even while they are not watching them. Use it to bound the
+operators' workload and blast radius, not to isolate tenants from each other.
