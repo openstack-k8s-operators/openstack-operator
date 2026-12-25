@@ -57,7 +57,6 @@ import (
 	"github.com/openstack-k8s-operators/lib-common/modules/common/util"
 	clientv1 "github.com/openstack-k8s-operators/openstack-operator/api/client/v1beta1"
 	"github.com/openstack-k8s-operators/openstack-operator/internal/openstackclient"
-	telemetryv1 "github.com/openstack-k8s-operators/telemetry-operator/api/v1beta1"
 )
 
 // OpenStackClientReconciler reconciles a OpenStackClient object
@@ -317,27 +316,6 @@ func (r *OpenStackClientReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		configVars[instance.Spec.CaBundleSecretName] = env.SetValue(secretHash)
 	}
 
-	metricStorage := &telemetryv1.MetricStorage{}
-	err = helper.GetClient().Get(ctx, client.ObjectKey{
-		Namespace: instance.Namespace,
-		Name:      telemetryv1.DefaultServiceName,
-	}, metricStorage)
-	if err == nil {
-		configVars["PrometheusTls"] = env.SetValue(fmt.Sprint(metricStorage.Spec.PrometheusTLS.Enabled()))
-	} else if k8s_errors.IsNotFound(err) {
-		// MetricStorage is optional; clear the object so MCP config does not
-		// point at a Prometheus service that is not present.
-		metricStorage = nil
-	} else {
-		instance.Status.Conditions.Set(condition.FalseCondition(
-			clientv1.OpenStackClientReadyCondition,
-			condition.ErrorReason,
-			condition.SeverityWarning,
-			clientv1.OpenStackClientReadyErrorMessage,
-			err.Error()))
-		return ctrl.Result{}, err
-	}
-
 	// all cert input checks out so report InputReady
 	instance.Status.Conditions.MarkTrue(condition.TLSInputReadyCondition, condition.InputReadyMessage)
 
@@ -387,7 +365,6 @@ func (r *OpenStackClientReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			instance.Namespace,
 			instance.Spec.CaBundleSecretName,
 			mcpTLSSvc != nil,
-			metricStorage,
 		)
 
 		mcpCloudsYAML := openstackclient.MCPCloudsYAML(
@@ -546,7 +523,7 @@ func (r *OpenStackClientReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		},
 	}
 
-	spec := openstackclient.ClientPodSpec(ctx, instance, helper, configVarsHash, mcpTLSSvc)
+	spec := openstackclient.ClientPodSpec(instance, configVarsHash, mcpTLSSvc)
 
 	podSpecHash, err := util.ObjectHash(spec)
 	if err != nil {
@@ -720,33 +697,6 @@ func (r *OpenStackClientReconciler) SetupWithManager(
 		return err
 	}
 
-	Log := r.GetLogger(ctx)
-	metricStorageFn := func(ctx context.Context, o client.Object) []reconcile.Request {
-		result := []reconcile.Request{}
-
-		// get all openstackclient CRs
-		openstackclients := &clientv1.OpenStackClientList{}
-		listOpts := []client.ListOption{
-			client.InNamespace(o.GetNamespace()),
-		}
-		if err := r.List(ctx, openstackclients, listOpts...); err != nil {
-			Log.Error(err, "Unable to retrieve OpenstackClient CRs %v")
-			return nil
-		}
-		for _, cr := range openstackclients.Items {
-			name := client.ObjectKey{
-				Namespace: o.GetNamespace(),
-				Name:      cr.Name,
-			}
-			Log.Info(fmt.Sprintf("OpenStackClient %s will be reconciled, because a MetricStorage %s changed", cr.Name, o.GetName()))
-			result = append(result, reconcile.Request{NamespacedName: name})
-		}
-		if len(result) > 0 {
-			return result
-		}
-		return nil
-	}
-
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&clientv1.OpenStackClient{}).
 		Owns(&corev1.Pod{}).
@@ -765,13 +715,6 @@ func (r *OpenStackClientReconciler) SetupWithManager(
 			&corev1.ConfigMap{},
 			handler.EnqueueRequestsFromMapFunc(r.findObjectsForSrc),
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
-		).
-		Watches(
-			// Reconcile all openstackclients when a MetricStorage changes.
-			// This is needed to ensure the observability client is
-			// configured correctly when tls is enabled or disabled.
-			&telemetryv1.MetricStorage{},
-			handler.EnqueueRequestsFromMapFunc(metricStorageFn),
 		).
 		Complete(r)
 }
