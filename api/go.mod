@@ -20,13 +20,13 @@ require (
 	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261214162306-557c4356e183
 	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261218141134-ee19eba6177b
 	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261217155241-97a9ac905514
-	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261213064238-cc8b96ea3820
+	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261223073659-9dac5d19f23a
 	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261222115751-5cb81beb8fa9
 	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261214071514-7942173733a4
 	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261221151346-a4b782123399
-	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261214060828-5ff256b07b60
+	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261223073700-f7a150ace0f0
 	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261221124900-478f4b180837
-	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261221105449-069eb76a1ffc
+	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261223152745-0f32db591e38
 	github.com/openstack-k8s-operators/watcher-operator/api v0.6.1-0.20261218100638-51578dbc2992
 	github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring v0.77.1-rhobs1 // indirect
 	github.com/rhobs/observability-operator v1.0.0 // indirect
