@@ -28,12 +28,12 @@ require (
 	github.com/openstack-k8s-operators/lib-common/modules/test v0.6.1-0.20261218142211-5578b846c5aa
 	github.com/openstack-k8s-operators/manila-operator/api v0.6.1-0.20261221134807-39595b8a46b4
 	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261221134809-db1260be1063
-	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261221135253-29dc322cfb71
+	github.com/openstack-k8s-operators/neutron-operator/api v0.6.1-0.20261228054253-b16939c91dda
 	github.com/openstack-k8s-operators/nova-operator/api v0.6.1-0.20261221134811-8cba0518eeea
 	github.com/openstack-k8s-operators/octavia-operator/api v0.6.1-0.20261221151819-b24ab0a7c073
 	github.com/openstack-k8s-operators/openstack-baremetal-operator/api v0.6.1-0.20261221135253-08a203220802
 	github.com/openstack-k8s-operators/openstack-operator/api v0.0.0-00010101000000-000000000000
-	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261221134809-621634b56b51
+	github.com/openstack-k8s-operators/ovn-operator/api v0.6.1-0.20261228054654-451a8c6f682b
 	github.com/openstack-k8s-operators/swift-operator/api v0.6.1-0.20261221134808-64d18e93fc0f
 	github.com/openstack-k8s-operators/telemetry-operator/api v0.6.1-0.20261221140730-f451817c7f4c
 	github.com/openstack-k8s-operators/test-operator/api v0.6.1-0.20261221134812-49825e5202e2
